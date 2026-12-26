@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+  <!-- Ponorka ze stránky, zjednodušená tak, aby šla poznat i v záložce prohlížeče. -->
+  <rect width="32" height="32" rx="7" fill="#175f69"/>
+  <path fill="#fff" d="M15.5 5h5.5v2.2h-3.2V10h3l1.7 4H11.5l1.7-4h2.3z"/>
+  <path fill="#d3e6e6" d="M2 12.5l5 4v4l-5 4z"/>
+  <ellipse cx="17.5" cy="18.5" rx="12.5" ry="7" fill="#fff"/>
+  <path fill="#f7931a" d="M5.3 16.5h24.4a7 7 0 0 1 0 4H5.3a7 7 0 0 1 0-4z"/>
+  <g fill="#1a1e1a"><circle cx="13" cy="18.5" r="1.9"/><circle cx="22" cy="18.5" r="1.9"/></g>
+</svg>

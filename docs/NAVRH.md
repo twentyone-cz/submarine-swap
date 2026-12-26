@@ -1,0 +1,189 @@
+# Swap Lightning ↔ on-chain mezi dvěma lidmi
+
+Server jen páruje. Nedrží peníze ze swapů, nemá vlastní Lightning uzel ani klíč, kterým by šlo cokoli utratit.
+
+## Průběh
+
+Anna má on-chain a chce Lightning, Bob naopak. Oběma stačí běžná peněženka.
+
+0. Jeden z nich výměnu založí, zvolí částku a kdo platí poplatek, a druhému pošle odkaz, krátký kód nebo QR. Kdo ho otevře a přijme první,
+   je protistrana. Částky i to, kdo platí, vidí před přijetím.
+1. Bob zaplatí předem poplatek a vloží doklad o platbě. Tím se ověří, že jeho peněženka doklad umí ukázat.
+2. Anna vloží fakturu ze své peněženky. Oba prohlížeče si z jejího hashe a dvou klíčů složí stejnou adresu.
+3. Anna uloží zálohu a pošle BTC na adresu. Bobův prohlížeč zámek najde a ověří na řetězci.
+4. Bob zaplatí Anninu fakturu a dostane doklad (tajemství). Prohlížeč jím BTC vybere.
+
+Ze zámku vedou tři cesty (`src/core/contract.ts`): výběr tajemstvím, návrat Anně po 2196 blocích, okamžité vrácení
+s podpisy obou.
+
+**Proč je zámek na dva týdny, když faktura platí hodinu.** Platnost faktury říká jen, dokdy se smí platba začít. Platba,
+která už běží, má vlastní lhůtu, do kdy musí být vyřízená. S každým uzlem po cestě je kratší, nejdelší ji má plátce,
+tedy Bob. Do té doby může viset a příjemce ji smí přijmout. Kdyby on-chain zámek skončil dřív, vzala by si Anna BTC zpět
+a potom ještě přijala platbu. Lhůta je proto součet tří dílů (`src/core/limits.ts`): 36 bloků na začátek placení, 2016
+na nejdelší platbu, 144 na výběr BTC. Počítat jen se zdržením z faktury nestačí: Anna by mohla mít na trase vlastní uzel
+s dlouhým zdržením a trasu vybírá až Bobova peněženka. Proto rozhoduje strop peněženek: LND, CLN a Eclair mají 2016
+bloků, LDK 1008. Electrum má vlastní strop 4032, tam spoléháme na uzly po cestě, které platbu delší než 2016 bloků
+nepředají.
+
+Blok, ve kterém si Anna může vzít BTC zpět, jí stránka ukáže dřív, než je pošle. Celou lhůtu čeká, jen když Bob zmizí.
+
+**Zrušení po dohodě.** Po zamčení uvolní BTC Bobův podpis. Dokud mu stránka neukázala fakturu, stačí jedno tlačítko. Potom
+musí nejdřív potvrdit, že žádná platba neprošla ani nevisí, protože kdyby prošla po podpisu, přišel by o peníze. Anna si
+o zrušení říká Bobovi sama, na stránce má návod. Poplatek se po zamčení nevrací.
+
+**Platnost faktury.** Při zamykání musí faktura platit ještě 40 minut (jedno potvrzení), 2 hodiny (dvě) nebo 3 hodiny
+(tři). U výměn do 1 000 000 sats tedy stačí běžná hodinová, když Anna pošle BTC do 20 minut. Když se zámek do vypršení
+nepotvrdí, neplatí se a BTC se vrátí se souhlasem obou.
+
+## Poplatek
+
+**0,21 % z částky swapu, celkem.** Kdo ho nese, volí zakládající: napůl, jen on, nebo jen protistrana. Celý ho vždy
+zaplatí předem Bob (Lightning strana) a Annin díl se mu vrátí tím, že její faktura zní o něj méně. Při 1 000 000 sats:
+
+| Platí | Bob předem | Annina faktura | Bob celkem | Anna dostane |
+| --- | --- | --- | --- | --- |
+| napůl | 2 100 | 998 950 | 1 001 050 | 998 950 |
+| Anna | 2 100 | 997 900 | 1 000 000 | 997 900 |
+| Bob | 2 100 | 1 000 000 | 1 002 100 | 1 000 000 |
+
+Síťové poplatky si platí každý sám: Anna poslání do zámku (a případné vrácení), Bob cestu Lightning sítí a výběr ze zámku.
+Klient používá sazbu na potvrzení zhruba do hodiny, i pod 1 sat/vB (nejmíň 0,1), a výběr nikdy nesní víc než půlku částky
+(`affordable`). Vrácení po dohodě má nejmíň 1 sat/vB, protože ho podepisují oba a zrychlit už nejde. Nejmenší výměna je
+10 000 sats a web Lightning straně předem ukáže, kolik výběr ze zámku zrovna stojí.
+
+Web ukazuje při dělení napůl jen to, co zaplatí každý sám (0,1 % a malými číslicemi 05). Celých 0,21 % ukáže, jen když
+platí jedna strana.
+
+Poplatek služby je konstanta v klientovi (`FEE_PPM`) a fakturu na jinou částku klient odmítne.
+
+Když Anna BTC nezamkne, poplatek zůstává Bobovi jako kredit na další výměnu. Zrušit výměnu může Bob nejdřív hodinu po
+svém souhlasu s fakturou, protože do té doby může být Annina platba na cestě.
+
+## Komu se musí věřit
+
+| Co by server mohl zkusit | Co se stane |
+| --- | --- |
+| podstrčit cizí klíč, hash nebo adresu | adresa nevyjde nebo na ní nic neleží, Bob neplatí |
+| tvrdit, že je zamčeno | Bobův prohlížeč ověří důkaz z bloku, viz níž |
+| zatajit novější bloky, aby Bob platil pozdě | klient odmítne platit, když je blok se zámkem starší než 12 h |
+| tvrdit, že si Anna BTC už vzala zpět | nepotvrzené vrácení klient nebere jako důkaz a vybírá dál |
+| říct si o vyšší poplatek | klient fakturu odmítne |
+| přestat fungovat uprostřed | klíče a záloha jsou u uživatelů, výběr i návrat jdou přes veřejné průzkumníky |
+| nepřiznat kredit, zatajit nabídku, zaznamenat si IP adresu | **tomu zabránit neumíme**, jde o důvěru v provozovatele |
+
+Server zprávy mezi stranami nepřečte: klíč se počítá z kódu výměny, který je v odkazu za znakem `#` a prohlížeč ho nikam
+neposílá. Kód má 12 znaků (31^12 možností) a z něj se přes PBKDF2 (600 000 kol) spočítá číslo výměny i klíč ke zprávám
+(`openCode` v `src/core/seal.ts`). Na kódu nestojí peníze, jen soukromí: klíč k zámku vzniká zvlášť v prohlížeči každé strany. Ví jen částku, role,
+zda je zaplacený poplatek a že je zamčeno. Adresu zámku se dozví, protože se na ni prohlížeč ptá přes něj. Do logu
+se nezapisuje (nginx má pro `/api/` log vypnutý).
+
+Kdo si zapne upozornění, o tom server ví navíc adresu jeho prohlížeče u doručovací služby (Google, Mozilla, Apple,
+Microsoft) a u Lightning strany do potvrzení i skript zámku. Smaže se s výměnou, nejpozději do měsíce.
+
+Zbývá jedno velké místo: **kód, který web pošle do prohlížeče.** Podvržený klient by ukrást mohl.
+
+## Aby se u toho nemuselo sedět
+
+Dokud výměna běží a stránka je vidět, obrazovka nezhasne (`src/web/notice.ts`). Když je její majitel na řadě a osm vteřin
+na stránku nesáhl, celá se rozbliká, dokud na ni neklepne. To funguje i tam, kde prohlížeč upozornění neumí (iPhone mimo
+plochu, Android bez služeb Googlu). Kdo odejde, může si zapnout upozornění.
+Server (`src/server/notify.ts`) zavolá stranu, která je na řadě:
+
+| Co se stalo | Komu |
+| --- | --- |
+| protistrana výměnu přijala | tomu, kdo ji zakládal: poplatek, nebo příprava faktury |
+| poplatek je zaplacený a faktura do 10 s nepřišla | on-chain strana: vložit fakturu |
+| faktura je vložená a stránka Lightning strany ji do 10 s sama nezkontrolovala | Lightning strana: otevřít stránku |
+| faktura je zkontrolovaná | on-chain strana: poslat BTC |
+| zámek má dost potvrzení | Lightning strana: zaplatit |
+| souhlas s vrácením, zrušení | druhá strana |
+
+Zpráva je prázdná, doručovací služba se dozví jen to, že se něco stalo (`src/server/push.ts`). Text si doplní `sw.js`
+v prohlížeči. Ten nic neukládá a do načítání stránky nezasahuje. Adresu posílá prohlížeč, server proto bere jen známé
+doručovací služby. Podpisový klíč si server vytvoří při prvním startu a drží ho v databázi. Na iPhonu a iPadu upozornění
+fungují jen ze stránky přidané na plochu, která má paměť oddělenou od Safari.
+
+**Obě strany pracují zároveň.** On-chain strana vloží fakturu a adresu pro vrácení, zatímco Lightning strana platí poplatek
+(`draft` v `src/core/flow.ts`). Jakmile je poplatek zaplacený, prohlížeč je pošle sám. Taková faktura musí platit o čtvrt
+hodiny déle než jindy (`DRAFT_SPARE`), protože po souhlasu protistrany už vyměnit nejde a BTC se podle ní musí stihnout
+zamknout. Když mezitím zestárla, stránka řekne o novou.
+
+## Čtení řetězce
+
+Prohlížeč se ptá přes náš server: na jeden výstupní skript, sazbu a odeslání transakce, na nic jiného. Server čte
+z instance mempool.jednadvacet.org (`src/server/mempool.ts`), nebo umí i vlastní electrs (`electrum.ts`), přepíná se
+nastavením `CHAIN`. Instance vidí adresy zámků, ale ne IP adresy lidí. Odpovědi si prohlížeč ověří sám (`src/core/proof.ts`, `proven.ts`): spočítá otisk transakce,
+její místo v bloku a na sebe navazující vytěžené hlavičky. Hlavička musí mít aspoň čtvrtinu dnešní obtížnosti
+(`easiestBlock`), takže podvrh jediného bloku stojí přes půl BTC. Počet potvrzení roste s částkou
+(`confirmationsFor`): jedno do 1 000 000 sats, dvě do 5 000 000, jinak tři. Do 0,15 BTC tak vyjde podvrh aspoň desetkrát
+dráž než výměna. Horní strop výměna nemá a víc než tři potvrzení nechce: nad 1,5 BTC už by podvrh mohl stát míň než
+výměna, tam se vyplatí zámek ověřit i ve vlastním uzlu.
+
+Když služba řetězec nepřečte nebo se výběr nepotvrzuje, může uživatel tlačítkem přejít na veřejné průzkumníky
+(`src/core/explorer.ts`, musí se shodnout aspoň dva). Samo se to nestane, uviděly by jeho IP adresu. Bez téhle cesty by
+výběr i návrat závisely na nás.
+
+Bez spojení na řetězec nebo bez funkční LNbits server nové výměny nezakládá (`GET /api/status` řekne, co chybí),
+rozdělané běží dál. LNbits po startu bez LND odpovídá, ale faktury nevystaví (přepne se na `VoidWallet`), proto si server po
+každém jeho startu vystaví jednu zkušební fakturu na 1 sat (`src/server/fees.ts`).
+
+## Jak doložit, že běží zveřejněný kód
+
+Body 1, 2 a 4 (skript) už platí, podepsaná vydání a pravidelná kontrola v CI zatím chybí.
+
+Co běží na serveru, zvenku dokázat nejde. Proto na něm bezpečnost nesmí záviset a dokládá se klient:
+
+1. **Klient je jen statická složka souborů.** Nic se nenačítá odjinud, přísná CSP, server do stránky nic nevkládá.
+2. **Opakovatelné sestavení.** Stejný commit dá komukoli stejné soubory bajt po bajtu (připnuté verze, zámek
+   závislostí, žádná data ani cesty z počítače ve výstupu). Ověří to `scripts/reproduce.sh`, později i CI při každém vydání.
+3. **Podepsané vydání** na GitHubu se seznamem otisků SHA-256. Podpisový klíč neleží na webovém serveru.
+4. **Veřejná kontrola.** Skript v repu stáhne web a porovná ho s vydáním. Pravidelně ho pouští CI mimo náš server a kdokoli
+   další. Odhalí výměnu pro všechny, ne podvrh poslaný jedinému člověku.
+5. **Kdo nechce věřit webu, pustí si klienta sám:** jako stažený soubor s ověřeným otiskem nebo jako aplikaci v Umbrelu
+   s obrazem připnutým na otisk. Tohle je jediná plná záruka.
+
+Kontrola přímo v prohlížeči (WAICT) je zatím jen prototyp. Až bude běžně dostupná, přidá se.
+
+## Hotovo a co chybí
+
+- [x] Jádro: poplatek, čtení faktur, zámek, transakce, rozhodovací kontroly
+- [x] Testy proti bitcoind a dvěma uzlům LND, včetně podvodů a platby držené skoro do konce lhůty
+- [x] Párovací server: výměna přes odkaz, poplatek přes LNbits, kredit, šifrované zprávy
+- [x] Webový klient: záloha, důkazy z bloku, dražší výběr, návrat bez serveru
+- [x] Opakovatelné sestavení (`scripts/reproduce.sh`) a kontrola webu proti otiskům (`scripts/manifest.mjs`)
+- [x] Nasazení na swap.twentyone.cz
+- [x] Čtení skutečných bloků přes mempool.jednadvacet.org
+- [x] Zkouška proti skutečné LNbits a první výměna na mainnetu
+- [ ] Anna může serveru ohlásit zámek, který neposlala, a připravit tak Boba o kredit (sama tím nic nezíská).
+  Server by si to měl ověřit na řetězci
+- [x] Zveřejnění repozitáře
+- [ ] Podepsané vydání, CI, balíček pro Umbrel
+- [ ] Veřejný seznam nabídek pro ty, kdo protistranu nemají
+- [ ] Zkouška s běžnými peněženkami (Phoenix, Zeus, Alby…) a upozornění na skutečných telefonech
+- [ ] Nezávislá kontrola kódu
+
+## Vývoj
+
+```bash
+pnpm install
+pnpm typecheck && pnpm test
+pnpm regtest:fetch    # jednou: stáhne bitcoind a LND do .cache a ověří otisky
+pnpm test:regtest
+pnpm test:e2e         # dva prohlížeče proti celé službě (Chromium z Playwrightu, cesta jde změnit v CHROME)
+
+pnpm build            # klient do dist/
+bash scripts/reproduce.sh                       # sestaví dvakrát jinde a porovná
+node scripts/manifest.mjs https://swap.twentyone.cz   # porovná běžící web se sestaveným klientem
+```
+
+Server běží přímo ze zdrojových souborů, nic se nepřekládá. Nastavení je v `.env.example`.
+
+## Provoz
+
+`bash deploy/deploy.sh uživatel@server` zkontroluje, sestaví, nahraje nové vydání do `/srv/swap21/releases`, přepne na něj a ověří, že
+naběhlo; jinak vrátí předchozí. Služba je `swap21` v systemd, nastavení `/etc/swap21.env`, databáze `/var/lib/swap21`.
+
+```bash
+sudo journalctl -u swap21 -n 50     # chyby; adresy ani čísla výměn se nezapisují
+curl https://swap.twentyone.cz/api/status    # {"open":true} = jde řetězec a je vyplněný klíč LNbits
+```

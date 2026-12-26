@@ -1,0 +1,30 @@
+[Unit]
+Description=Swap 21, párovací server (swap.twentyone.cz)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=swap21
+Group=swap21
+WorkingDirectory=/srv/swap21/current
+# Nastavení čte systemd jako root, služba sama k souboru přístup nemá.
+EnvironmentFile=/etc/swap21.env
+ExecStart=/opt/node22/bin/node --disable-warning=ExperimentalWarning src/server/main.ts
+Restart=always
+RestartSec=3
+MemoryMax=256M
+# Jediné místo, kam smí psát, je databáze.
+StateDirectory=swap21
+StateDirectoryMode=0700
+UMask=0077
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.cache/
+.env
+# kam se nasazuje, patří jen na počítač toho, kdo nasazuje
+deploy/local.env
