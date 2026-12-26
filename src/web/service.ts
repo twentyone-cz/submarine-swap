@@ -27,9 +27,9 @@ export const join = (id: string) => call<{ token: string }>(`/swaps/${id}/join`,
 export const send = (id: string, token: string, kind: Kind, box: string, script?: string) => call(`/swaps/${id}/messages/${kind}`, { box, ...(script && { script }) }, token);
 export const fee = (id: string, token: string, credit?: string) => call<{ paid?: boolean; invoice?: string }>(`/swaps/${id}/fee`, { ...(credit && { credit }) }, token);
 export const prove = (id: string, token: string, proof: string) => call(`/swaps/${id}/proof`, { proof }, token);
-export const locked = (id: string, token: string, script?: string) => call(`/swaps/${id}/locked`, { ...(script && { script }) }, token);
+export const locked = (id: string, token: string) => call<{ done: boolean }>(`/swaps/${id}/locked`, {}, token);
 export const pushKey = async () => (await call<{ key: string | null }>('/push')).key;
-export const notify = (id: string, token: string, address: string, script?: string) => call(`/swaps/${id}/notify`, { address, ...(script && { script }) }, token);
+export const notify = (id: string, token: string, address: string) => call(`/swaps/${id}/notify`, { address }, token);
 export const cancel = (id: string, token: string) => call<{ credit?: string }>(`/swaps/${id}/cancel`, {}, token);
 
 /** Řetězec přes náš server. Odpovědi ověřuje ProvenChain. */

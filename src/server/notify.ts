@@ -1,37 +1,19 @@
 // Kdy koho zavolat zpátky ke stránce. Volá se jen strana, která je na řadě a o upozornění si řekla.
-import { hex } from '@scure/base';
-import { confirmationsFor } from '../core/limits.ts';
 import type { Kind, Role } from '../core/messages.ts';
-import { readTx } from '../core/proof.ts';
-import type { Answer, Source } from '../core/proven.ts';
 import type { Push } from './push.ts';
 import type { Store } from './store.ts';
-
-/** Leží v zámku dost peněz a je dost potvrzený? Jen pro upozornění, o placení rozhoduje prohlížeč podle důkazů. */
-function isReady({ tip, txs }: Answer, script: string, sats: bigint): boolean {
-  return txs.some(({ raw, block }) => {
-    if (!block || tip - block.height + 1 < confirmationsFor(sats)) return false;
-    try {
-      return readTx(raw).outputs.some((out) => out.sats >= sats && hex.encode(out.script) === script);
-    } catch {
-      return false;
-    }
-  });
-}
 
 export class Notifier {
   readonly key: string;
   readonly #store: Store;
-  readonly #chain: Source;
   readonly #push: Push;
   readonly #patience: number;
   readonly #log: (line: string) => void;
   readonly #timers = new Set<NodeJS.Timeout>();
   /** `patience`: jak dlouho počkat, jestli to otevřená stránka neudělá sama (v milisekundách). */
-  constructor(store: Store, chain: Source, push: Push, { patience = 10_000, log = console.error }: { patience?: number; log?: (line: string) => void } = {}) {
+  constructor(store: Store, push: Push, { patience = 10_000, log = console.error }: { patience?: number; log?: (line: string) => void } = {}) {
     this.key = push.key;
     this.#store = store;
-    this.#chain = chain;
     this.#push = push;
     this.#patience = patience;
     this.#log = log;
@@ -59,16 +41,4 @@ export class Notifier {
   }
   /** Před zavřením databáze. */
   stop = (): void => this.#timers.forEach(clearTimeout);
-  /** Potvrzené zámky: Lightning strana může platit. */
-  async checkLocks(): Promise<void> {
-    for (const { swap, script, sats } of this.#store.awaitedLocks()) {
-      try {
-        if (!isReady(await this.#chain.lock(script), script, sats)) continue;
-      } catch {
-        continue; // řetězec teď nejde přečíst, zkusí se to za chvíli
-      }
-      this.#store.lockTold(swap);
-      await this.call(swap, 'lightning');
-    }
-  }
 }

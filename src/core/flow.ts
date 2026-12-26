@@ -80,6 +80,13 @@ export const publicKeyOf = (session: Pick<Session, 'secretKey'>): string => hex.
 const termsOf = ({ pinned, remote, role }: Session): Session['pinned'] =>
   pinned ?? (role === 'lightning' && remote.terms ? { invoice: remote.terms.invoice, peerKey: remote.terms.refundKey, returnTo: remote.terms.returnTo } : undefined);
 
+/**
+ * Lightning strana už souhlasila, ale protistrana poslala jinou fakturu. Tu jde vyměnit jen do souhlasu, takže ten náš
+ * k serveru nedorazil a platí nová faktura. Jakmile byla faktura ukázaná, nemění se nic.
+ */
+export const isReplaced = ({ role, pinned, payment, remote }: Session): boolean =>
+  role === 'lightning' && payment === 'not-shown' && !!pinned && !!remote.terms && !remote.agrees && remote.terms.invoice !== pinned.invoice;
+
 export function planOf(session: Session, seen: Seen | null, now: number, usedHashes: readonly string[] = []): Plan {
   const { role, network, remote } = session;
   const deal = dealOf(session.offer);

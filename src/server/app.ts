@@ -10,6 +10,7 @@ import { isKind, other, type Role } from '../core/messages.ts';
 import { isId } from '../core/seal.ts';
 import type { Source } from '../core/proven.ts';
 import type { FeeSource } from './fees.ts';
+import type { Locks } from './locks.ts';
 import type { Notifier } from './notify.ts';
 import { isPushAddress } from './push.ts';
 import { Refused, type Store } from './store.ts';
@@ -74,6 +75,7 @@ export interface Options {
   /** Bez zdroje faktur server běží dál pro rozdělané výměny, nové ale nezakládá. */
   fees: FeeSource | undefined;
   chain: Source;
+  locks: Locks;
   notifier?: Notifier;
   dist: string;
   now: () => number;
@@ -82,7 +84,7 @@ export interface Options {
   log?: (line: string) => void;
 }
 
-export function appOf({ config, store, fees, chain, notifier, dist, now, behindProxy, log = console.error }: Options): RequestListener {
+export function appOf({ config, store, fees, chain, locks, notifier, dist, now, behindProxy, log = console.error }: Options): RequestListener {
   const files = filesOf(dist);
   const limit = limiter(now);
   const security = {
@@ -151,26 +153,27 @@ export function appOf({ config, store, fees, chain, notifier, dist, now, behindP
 
     const token = textOf(request.headers.authorization?.replace(/^Bearer /, ''), /^[A-Za-z0-9_-]{32}$/);
     const body = await bodyOf(request);
-    const watchLock = () => body.script !== undefined && store.awaitLock(id, textOf(body.script, SCRIPT));
     if (what === 'messages' && detail && isKind(detail)) {
-      store.message(id, token, detail, textOf(body.box, BOX));
-      if (detail === 'agrees') watchLock();
+      store.message(id, token, detail, textOf(body.box, BOX), body.script === undefined ? undefined : textOf(body.script, SCRIPT));
       notifier?.sent(id, detail);
       return {};
     }
     if (what === 'locked') {
-      store.locked(id, token);
-      watchLock();
-      return {};
+      // Jen podnět, ať se server podívá. Na slovo to nevěří nikomu.
+      store.role(store.row(id), token);
+      limit(who, 'chain', 90);
+      return { done: await locks.settle(id) };
     }
     if (what === 'notify') {
       limit(who, 'notify', 20);
       if (!notifier || !isPushAddress(body.address)) throw new Refused(400, 'upozornění pro tenhle prohlížeč neumíme');
       store.watch(id, token, body.address);
-      watchLock();
       return {};
     }
     if (what === 'cancel') {
+      store.role(store.row(id), token);
+      limit(who, 'chain', 90);
+      await locks.beforeCancel(id);
       const before = store.row(id);
       const answer = store.cancel(id, token);
       if (!before.closed) void notifier?.call(id, other(store.role(before, token)));

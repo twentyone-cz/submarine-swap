@@ -39,3 +39,5 @@ export const DRAFT_SPARE = 15 * 60;
 export const INVOICE_VALID_AT_PAY = 5 * 60;
 /** Jak dlouho po souhlasu Lightning strany smí on-chain strana poslat BTC (sekundy). Potom už Lightning strana nemusí čekat. */
 export const LOCK_OFFER_WINDOW = 3600;
+/** Jak dlouho po souhlasu brání zrušení platba, která v síti čeká na potvrzení (sekundy). */
+export const LOCK_COMING_WINDOW = 24 * 3600;

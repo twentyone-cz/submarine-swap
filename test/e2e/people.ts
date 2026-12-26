@@ -165,4 +165,6 @@ export async function lock(page: Page, ready?: Awaited<ReturnType<typeof offer>>
   await world.chain.rpc('sendtoaddress', await value(page, 'address'), Number(await value(page, 'amount')));
   return { amount: BigInt(amount), address, returnBlock, hash, backup: readFileSync(await download.path()) };
 }
-
+/** Číslo výměny a přístupový klíč, jak si je pamatuje prohlížeč. */
+export const sessionOf = (page: Page): Promise<{ id: string; token: string }> =>
+  page.evaluate(() => JSON.parse(localStorage.getItem(Object.keys(localStorage).find((name) => name.includes(':s:'))!)!) as { id: string; token: string });

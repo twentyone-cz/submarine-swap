@@ -7,7 +7,7 @@ import { outputOf } from '../core/contract.ts';
 import { dealOf, type Offer } from '../core/deal.ts';
 import type { Chain, Seen } from '../core/chain.ts';
 import { Explorers } from '../core/explorer.ts';
-import { type Plan, planOf, publicKeyOf, type Remote, type Session } from '../core/flow.ts';
+import { isReplaced, type Plan, planOf, publicKeyOf, type Remote, type Session } from '../core/flow.ts';
 import { readInvoice } from '../core/invoice.ts';
 import { confirmationsFor, LOCK_BLOCKS } from '../core/limits.ts';
 import { AUTHOR, type Kind, type Messages, other, plain, readMessage, type Role, signatureOf } from '../core/messages.ts';
@@ -78,11 +78,6 @@ export class Swap {
     this.#changed = changed;
     this.plan = this.#planned();
   }
-  /** Zámek, na jehož potvrzení se ještě čeká. Server ho potřebuje znát, jen aby mohl poslat upozornění. */
-  get #awaited(): string | undefined {
-    const { contract, deal } = this.plan;
-    return contract && (this.seen?.lock.confirmations ?? 0) < confirmationsFor(deal.lockSats) ? hex.encode(contract.output) : undefined;
-  }
   #planned = (): Plan => planOf(this.session, this.seen, now(), memory.usedHashes(this.session.id));
 
   #save(change: Partial<Session>): void {
@@ -115,7 +110,7 @@ export class Swap {
       messages[kind] === undefined ? undefined : readMessage(kind, await open(linkKey, id, kind, messages[kind]));
     const [key, terms, agrees, returns] = await Promise.all([read('key'), read('terms'), read('agrees'), read('returns')]);
     Object.assign(next, key && { key }, terms && { terms }, agrees && { agrees }, returns && { returns });
-    if (JSON.stringify(next) !== JSON.stringify(remote)) this.#save({ remote: next });
+    if (JSON.stringify(next) !== JSON.stringify(remote)) this.#save({ remote: next, ...(isReplaced({ ...this.session, remote: next }) && { pinned: undefined }) });
   }
 
   async #readChain(): Promise<void> {
@@ -133,9 +128,10 @@ export class Swap {
     if (!pick && this.seen) return; // zdroje se zpozdily, na vědomém stavu se nic nemění
     this.seen = pick;
     if (pick?.lock.confirmations && !coin) this.#save({ coin: pick.coin });
-    if (pick && !this.#marked) {
+    // Server se teď může podívat sám a adresu zámku zapomenout.
+    if (pick && !this.#marked && pick.lock.sats >= deal.lockSats && pick.lock.confirmations >= confirmationsFor(deal.lockSats)) {
       this.#marked = true;
-      void service.locked(this.session.id, this.session.token, this.#awaited).catch(() => (this.#marked = false));
+      void service.locked(this.session.id, this.session.token).then(({ done }) => (this.#marked = done), () => (this.#marked = false));
     }
   }
 
@@ -196,7 +192,10 @@ export class Swap {
   async #send<K extends Kind>(kind: K, message: Messages[K]): Promise<void> {
     const { id, token, linkKey, role, creator } = this.session;
     if (AUTHOR[kind] !== role && !(AUTHOR[kind] === 'creator' && creator)) throw new Error('tuhle zprávu posílá druhá strana');
-    await service.send(id, token, kind, await seal(linkKey, id, kind, plain(message)), kind === 'agrees' && this.session.notify ? this.#awaited : undefined);
+    // Server z faktury ani souhlasu nic nepřečte. Zámek mu říkají obě strany, aby si sám ověřil, že v něm BTC jsou.
+    const { contract } = this.plan;
+    const script = (kind === 'terms' || kind === 'agrees') && contract ? hex.encode(contract.output) : undefined;
+    await service.send(id, token, kind, await seal(linkKey, id, kind, plain(message)), script);
     await this.#readServer();
   }
   #address(text: FormDataEntryValue | null): string {
@@ -262,7 +261,7 @@ export class Swap {
   /** Zavolat zpátky, až bude tahle strana na řadě. */
   async enableNotices(): Promise<void> {
     const address = await subscribe(service.pushKey);
-    await service.notify(this.session.id, this.session.token, address, this.#awaited);
+    await service.notify(this.session.id, this.session.token, address);
     this.#save({ notify: true });
   }
   saveBackup(): void {

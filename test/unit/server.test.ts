@@ -11,12 +11,13 @@ import config from '../../src/config/regtest.ts';
 import type { Answer } from '../../src/core/proven.ts';
 import { newId } from '../../src/core/seal.ts';
 import { appOf } from '../../src/server/app.ts';
+import { Locks } from '../../src/server/locks.ts';
 import { Notifier } from '../../src/server/notify.ts';
 import { Store } from '../../src/server/store.ts';
 import { base, bytes, invoice, NOW } from './make.ts';
 
 let ready: { chain: boolean; fees: boolean };
-let notifier: Notifier, called: string[], gone: Set<string>, locked: Answer;
+let notifier: Notifier, locks: Locks, called: string[], gone: Set<string>, locked: Answer;
 let clock: number, server: Server, store: Store, url: string, dir: string, issued: { sats: number; secret: string }[];
 beforeEach(async () => {
   clock = NOW;
@@ -34,7 +35,10 @@ beforeEach(async () => {
   locked = { tip: 1, txs: [] };
   called = [];
   gone = new Set();
-  const chain = { lock: async () => locked, rate: async () => {
+  const chain = { lock: async () => {
+    if (!ready.chain) throw new Error('electrs neodpovídá');
+    return locked;
+  }, rate: async () => {
     if (!ready.chain) throw new Error('electrs neodpovídá');
     return 2;
   }, send: async () => {} };
@@ -42,8 +46,9 @@ beforeEach(async () => {
     called.push(address.split('/').at(-1)!);
     return gone.has(address) ? 'gone' as const : 'sent' as const;
   } };
-  notifier = new Notifier(store, chain, push, { patience: 30, log: () => {} });
-  server = createServer(appOf({ config, store, fees, chain, notifier, dist: dir, now: () => clock, behindProxy: false, log: () => {} })).listen(0, '127.0.0.1');
+  notifier = new Notifier(store, push, { patience: 30, log: () => {} });
+  locks = new Locks(store, chain, notifier);
+  server = createServer(appOf({ config, store, fees, chain, locks, notifier, dist: dir, now: () => clock, behindProxy: false, log: () => {} })).listen(0, '127.0.0.1');
   await new Promise((done) => server.once('listening', done));
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
 });
@@ -70,6 +75,13 @@ async function paid() {
   const swap = await pair();
   await call(`/${swap.id}/fee`, {}, swap.lightning);
   expect((await call(`/${swap.id}/proof`, { proof: issued.at(-1)!.secret }, swap.lightning)).status).toBe(200);
+  return swap;
+}
+/** Zaplacený poplatek, faktura a souhlas: on-chain strana teď smí posílat BTC. */
+async function agreed() {
+  const swap = await paid();
+  for (const [kind, token] of [['key', swap.lightning], ['terms', swap.onchain], ['agrees', swap.lightning]] as const)
+    expect((await call(`/${swap.id}/messages/${kind}`, { box: BOX, script: LOCK.script }, token)).status).toBe(200);
   return swap;
 }
 
@@ -100,7 +112,7 @@ test('doklad z cizí výměny neplatí', async () => {
 
 test('zprávy: jen autor, jen jednou, faktura jde vyměnit do souhlasu', async () => {
   const { id, onchain, lightning } = await paid();
-  const send = async (kind: string, token: string) => (await call(`/${id}/messages/${kind}`, { box: BOX }, token)).status;
+  const send = async (kind: string, token: string) => (await call(`/${id}/messages/${kind}`, { box: BOX, script: LOCK.script }, token)).status;
   expect(await send('key', onchain)).toBe(403);
   expect(await send('offer', lightning)).toBe(403);
   expect(await send('key', lightning)).toBe(200);
@@ -114,8 +126,7 @@ test('zprávy: jen autor, jen jednou, faktura jde vyměnit do souhlasu', async (
 });
 
 test('kredit: jen když se nezamklo, jen jednou, platí jen jednou', async () => {
-  const { id, onchain, lightning } = await paid();
-  for (const [kind, token] of [['key', lightning], ['terms', onchain], ['agrees', lightning]] as const) await call(`/${id}/messages/${kind}`, { box: BOX }, token);
+  const { id, lightning } = await agreed();
   expect((await call(`/${id}/cancel`, {}, lightning)).status).toBe(409); // protistrana právě může posílat BTC
   clock += 3_600;
   const { credit } = await call(`/${id}/cancel`, {}, lightning);
@@ -124,10 +135,69 @@ test('kredit: jen když se nezamklo, jen jednou, platí jen jednou', async () =>
   const [one, two] = [await pair(), await pair()];
   expect((await call(`/${one.id}/fee`, { credit }, one.lightning)).paid).toBe(true);
   expect((await call(`/${two.id}/fee`, { credit }, two.lightning)).status).toBe(400);
+});
 
-  const locked = await paid();
-  await call(`/${locked.id}/locked`, {}, locked.onchain);
-  expect((await call(`/${locked.id}/cancel`, {}, locked.lightning)).status).toBe(409);
+test('zámek: adresu musí říct obě strany stejně, jinak se nepokračuje', async () => {
+  const { id, onchain, lightning } = await paid();
+  const foreign = `5120${'cd'.repeat(32)}`;
+  const send = (kind: string, token: string, script?: string) => call(`/${id}/messages/${kind}`, { box: BOX, script }, token);
+  await send('key', lightning);
+  expect(await send('terms', onchain)).toMatchObject({ status: 400, error: expect.stringContaining('zastaralá') });
+  expect((await send('terms', onchain, 'nesmysl')).status).toBe(400);
+  expect((await send('terms', onchain, foreign)).status).toBe(200); // cizí adresa, kde peníze leží
+  expect((await send('agrees', lightning)).status).toBe(400);
+  expect((await send('agrees', lightning, LOCK.script)).status).toBe(409);
+  expect((await call(`/${id}`)).messages).not.toHaveProperty('agrees');
+  expect((await send('terms', onchain, LOCK.script)).status).toBe(200);
+  expect((await send('agrees', lightning, foreign)).status).toBe(409);
+  expect((await send('agrees', lightning, LOCK.script)).status).toBe(200);
+});
+
+test('zámek, který na řetězci není, kredit nesebere, ať ho ohlásí kdokoli', async () => {
+  const { id, onchain, lightning } = await agreed();
+  const { block } = LOCK;
+  expect((await call(`/${id}/locked`, {}, 'A'.repeat(32))).status).toBe(403);
+  for (const txs of [[], [{ raw: LOCK.tx(1_000_000n) }], [{ raw: LOCK.tx(999_999n), block }], [{ raw: 'nesmysl', block }]]) {
+    locked = { tip: block.height, txs };
+    expect((await call(`/${id}/locked`, {}, onchain)).done).toBe(false);
+  }
+  clock += 3_600;
+  locked = { tip: block.height, txs: [{ raw: LOCK.tx(999_999n), block }] };
+  expect((await call(`/${id}/cancel`, {}, lightning)).credit).toBeDefined();
+  expect(store.lock(id)).toBeUndefined();
+});
+
+test('zámek, který na řetězci je, zrušit nejde, i když ho nikdo neohlásil', async () => {
+  const { id, onchain, lightning } = await agreed();
+  clock += 3_600;
+  locked = { tip: LOCK.block.height, txs: [{ raw: LOCK.tx(1_000_000n), block: LOCK.block }] };
+  for (const token of [onchain, lightning]) expect((await call(`/${id}/cancel`, {}, token)).status).toBe(409);
+  // Ani když si on-chain strana BTC potom vezme zpátky a zámek je prázdný: poplatek je spotřebovaný.
+  locked = { tip: LOCK.block.height, txs: [] };
+  expect((await call(`/${id}/cancel`, {}, lightning)).status).toBe(409);
+});
+
+test('ohlášený a ověřený zámek: poplatek propadne a server adresu zapomene', async () => {
+  const { id, onchain, lightning } = await agreed();
+  locked = { tip: LOCK.block.height, txs: [{ raw: LOCK.tx(1_000_000n), block: LOCK.block }] };
+  expect(store.lock(id)?.script).toBe(LOCK.script);
+  expect((await call(`/${id}/locked`, {}, onchain)).done).toBe(true);
+  expect(store.lock(id)).toBeUndefined();
+  clock += 3_600;
+  expect((await call(`/${id}/cancel`, {}, lightning)).status).toBe(409);
+});
+
+test('platba na cestě brání zrušení nejdéle den, bez řetězce se neruší nic', async () => {
+  const { id, onchain, lightning } = await agreed();
+  clock += 3_600;
+  ready.chain = false;
+  expect((await call(`/${id}/cancel`, {}, lightning)).status).toBe(503);
+  ready.chain = true;
+  locked = { tip: 1, txs: [{ raw: LOCK.tx(1_000_000n) }] };
+  for (const token of [onchain, lightning]) expect(await call(`/${id}/cancel`, {}, token)).toMatchObject({ status: 409, error: expect.stringContaining('čeká na potvrzení') });
+  expect((await call(`/${id}`)).closed).toBe(false);
+  clock += 23 * 3_600;
+  expect((await call(`/${id}/cancel`, {}, lightning)).credit).toBeDefined();
 });
 
 test('když výměnu zruší on-chain strana, Lightning strana dostane kredit hned', async () => {
@@ -203,7 +273,7 @@ test('upozornění: volá se jen strana, která je na řadě', async () => {
   expect(called.splice(0)).toEqual(['bob']); // protistrana přišla, na řadě je poplatek
   await call(`/${id}/fee`, {}, lightning);
   await call(`/${id}/proof`, { proof: issued.at(-1)!.secret }, lightning);
-  const send = (kind: string, token: string, more = {}) => call(`/${id}/messages/${kind}`, { box: BOX, ...more }, token);
+  const send = (kind: string, token: string) => call(`/${id}/messages/${kind}`, { box: BOX, script: LOCK.script }, token);
   await send('key', lightning);
   expect(called).toEqual([]); // připravenou fakturu pošle otevřená stránka sama
   await settle();
@@ -227,30 +297,31 @@ test('upozornění: on-chain strana se dozví o protistraně hned, a když má f
   await call(`/${id}/fee`, {}, lightning);
   await call(`/${id}/proof`, { proof: issued.at(-1)!.secret }, lightning);
   await call(`/${id}/messages/key`, { box: BOX }, lightning);
-  await call(`/${id}/messages/terms`, { box: BOX }, onchain);
+  await call(`/${id}/messages/terms`, { box: BOX, script: LOCK.script }, onchain);
   await settle();
   expect(called).toEqual([]);
 });
 
 test('upozornění na potvrzený zámek přijde jednou, a jen když v něm je dost', async () => {
-  const { id, onchain, lightning } = await paid();
-  const { script, block } = LOCK;
+  const { id, onchain, lightning } = await agreed();
+  const { block } = LOCK;
   const raw = LOCK.tx(1_000_000n);
-  await call(`/${id}/locked`, { script }, onchain);
-  expect(store.awaitedLocks()).toEqual([]); // nikdo o upozornění nestojí, nic se nezapisuje
-  await call(`/${id}/notify`, { address: at('bob'), script }, lightning);
-  expect(store.awaitedLocks()).toEqual([{ swap: id, script, sats: 1_000_000n }]);
-  locked = { tip: block.height, txs: [{ raw }] };
-  await notifier.checkLocks();
-  locked = { tip: block.height, txs: [{ raw: 'nesmysl', block }, { raw: LOCK.tx(999_999n), block }] };
-  await notifier.checkLocks();
+  expect(store.awaited()).toEqual([]); // nikdo o upozornění nestojí, server se sám neptá
+  await call(`/${id}/notify`, { address: at('bob') }, lightning);
+  expect(store.awaited()).toEqual([id]);
+  for (const txs of [[{ raw }], [{ raw: 'nesmysl', block }, { raw: LOCK.tx(999_999n), block }]]) {
+    locked = { tip: block.height, txs };
+    await locks.checkAll();
+  }
+  ready.chain = false;
+  await locks.checkAll();
+  ready.chain = true;
   expect(called).toEqual([]);
   locked = { tip: block.height, txs: [{ raw, block }] };
-  await notifier.checkLocks();
-  await notifier.checkLocks();
+  await Promise.all([locks.checkAll(), call(`/${id}/locked`, {}, onchain)]);
+  await locks.checkAll();
   expect(called).toEqual(['bob']);
-  await call(`/${id}/locked`, { script }, onchain);
-  expect(store.awaitedLocks()).toEqual([]);
+  expect(store.awaited()).toEqual([]);
 });
 
 test('upozornění: zrušení druhé straně, mrtvé adresy se zapomenou, cizí se nevezmou', async () => {

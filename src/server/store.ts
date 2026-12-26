@@ -1,5 +1,5 @@
-// Co server ví: částku, role, zda je zaplacený poplatek, a zašifrované zprávy. Žádné klíče ani IP. Kdo si zapne upozornění,
-// od toho má navíc adresu jeho prohlížeče u doručovací služby a do prvního potvrzení i skript zámku.
+// Co server ví: částku, role, zda je zaplacený poplatek, zašifrované zprávy a do potvrzení skript zámku. Žádné klíče ani IP.
+// Kdo si zapne upozornění, od toho má navíc adresu jeho prohlížeče u doručovací služby.
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { dealOf } from '../core/deal.ts';
@@ -38,7 +38,8 @@ export class Store {
       CREATE TABLE IF NOT EXISTS fees (hash TEXT PRIMARY KEY, swap TEXT NOT NULL REFERENCES swaps ON DELETE CASCADE, invoice TEXT NOT NULL, expires_at INTEGER NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS credits (code TEXT PRIMARY KEY, sats INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0) STRICT;
       CREATE TABLE IF NOT EXISTS watchers (swap TEXT NOT NULL REFERENCES swaps ON DELETE CASCADE, role TEXT NOT NULL, address TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (swap, role, address)) STRICT;
-      CREATE TABLE IF NOT EXISTS awaited (swap TEXT PRIMARY KEY REFERENCES swaps ON DELETE CASCADE, script TEXT) STRICT;
+      CREATE TABLE IF NOT EXISTS locks (swap TEXT PRIMARY KEY REFERENCES swaps ON DELETE CASCADE, script TEXT NOT NULL) STRICT;
+      DROP TABLE IF EXISTS awaited;
       CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`);
   }
   close = () => this.#db.close();
@@ -88,8 +89,12 @@ export class Store {
 
   has = (id: string, kind: Kind): boolean => this.#sentAt(id, kind) !== undefined;
 
-  /** Zprávu smí poslat jen její autor a jen jednou. Výjimka: fakturu jde vyměnit, dokud s ní druhá strana nesouhlasila. */
-  message(id: string, token: string, kind: Kind, box: string): void {
+  /**
+   * Zprávu smí poslat jen její autor a jen jednou. Výjimka: fakturu jde vyměnit, dokud s ní druhá strana nesouhlasila.
+   * S fakturou i se souhlasem jde skript zámku. Musí být stejný: jedna strana sama by mohla ukázat na cizí peníze,
+   * druhá na prázdnou adresu.
+   */
+  message(id: string, token: string, kind: Kind, box: string, script?: string): void {
     const row = this.row(id);
     if (this.role(row, token) !== AUTHOR[kind]) throw new Refused(403, 'tuhle zprávu posílá druhá strana');
     if (kind !== 'returns' && row.closed) throw new Refused(409, 'výměna je zrušená');
@@ -97,6 +102,11 @@ export class Store {
     const again = kind === 'terms' && this.#sentAt(id, 'agrees') === undefined;
     if (this.#sentAt(id, kind) !== undefined && !again) throw new Refused(409, 'tahle zpráva už odešla');
     if (kind === 'agrees' && this.#sentAt(id, 'terms') === undefined) throw new Refused(409, 'ještě není s čím souhlasit');
+    if (kind === 'terms' || kind === 'agrees') {
+      if (!script) throw new Refused(400, 'stránka je zastaralá, načti ji znovu');
+      if (kind === 'terms') this.#db.prepare('INSERT INTO locks (swap, script) VALUES (?, ?) ON CONFLICT DO UPDATE SET script = excluded.script').run(id, script);
+      else if (!this.#db.prepare('SELECT 1 FROM locks WHERE swap = ? AND script = ?').get(id, script)) throw new Refused(409, 'faktura se mezitím změnila, kontroluje se nová');
+    }
     this.#write(id, kind, box);
   }
 
@@ -126,10 +136,18 @@ export class Store {
     this.#db.prepare('UPDATE swaps SET fee_paid = 1 WHERE id = ?').run(id);
   }
 
-  /** Některá ze stran viděla zámek na řetězci: poplatek je tím spotřebovaný. */
-  locked(id: string, token: string): void {
-    this.role(this.row(id), token);
-    this.#db.prepare('UPDATE swaps SET locked = 1 WHERE id = ? AND credited = 0').run(id);
+  /** Zámek, na kterém se strany shodly a server si ho ještě neověřil. */
+  lock(id: string): { script: string; sats: bigint; agreedAt: number } | undefined {
+    const agreedAt = this.#sentAt(id, 'agrees');
+    const found = this.#db.prepare('SELECT script, lock_sats FROM locks JOIN swaps ON id = swap WHERE swap = ?').get(id) as { script: string; lock_sats: number } | undefined;
+    return found && agreedAt !== undefined ? { script: found.script, sats: BigInt(found.lock_sats), agreedAt } : undefined;
+  }
+  /** BTC jsou podle řetězce v zámku: poplatek je tím spotřebovaný. */
+  locked = (id: string) => this.#db.prepare('UPDATE swaps SET locked = 1 WHERE id = ? AND credited = 0').run(id);
+  /** Zámek má dost potvrzení, jeho skript už není k čemu. Vrátí false, když to mezitím zapsal někdo jiný. */
+  settled(id: string): boolean {
+    this.locked(id);
+    return this.#db.prepare('DELETE FROM locks WHERE swap = ?').run(id).changes > 0;
   }
   /** Zruší výměnu, dokud není zamčeno. Zaplacený poplatek se Lightning straně vrátí jako kredit. */
   cancel(id: string, token: string): { credit?: string } {
@@ -144,6 +162,7 @@ export class Store {
     const credit = secret();
     this.#db.prepare('UPDATE swaps SET credited = 1 WHERE id = ?').run(id);
     this.#db.prepare('INSERT INTO credits (code, sats) VALUES (?, ?)').run(sha(credit), row.fee_sats);
+    this.#db.prepare('DELETE FROM locks WHERE swap = ?').run(id);
     return { credit };
   }
 
@@ -162,12 +181,8 @@ export class Store {
   }
   watchers = (id: string, role: Role): string[] => (this.#db.prepare('SELECT address FROM watchers WHERE swap = ? AND role = ?').all(id, role) as { address: string }[]).map(({ address }) => address);
   unwatch = (address: string) => this.#db.prepare('DELETE FROM watchers WHERE address = ?').run(address);
-  /** Který zámek hlídat. Zapíše se, jen když o upozornění stojí Lightning strana, a po potvrzení se skript zase smaže. */
-  awaitLock(id: string, script: string): void {
-    if (this.watchers(id, 'lightning').length) this.#db.prepare('INSERT OR IGNORE INTO awaited (swap, script) VALUES (?, ?)').run(id, script);
-  }
-  awaitedLocks = (): { swap: string; script: string; sats: bigint }[] =>
-    (this.#db.prepare('SELECT swap, script, lock_sats FROM awaited JOIN swaps ON id = swap WHERE script IS NOT NULL AND closed = 0 AND created_at > ?').all(this.now() - 3 * 86_400) as { swap: string; script: string; lock_sats: number }[])
-      .map(({ swap, script, lock_sats }) => ({ swap, script, sats: BigInt(lock_sats) }));
-  lockTold = (id: string) => this.#db.prepare('UPDATE awaited SET script = NULL WHERE swap = ?').run(id);
+  /** Výměny, kde Lightning strana čeká na zámek a chce o něm vědět. */
+  awaited = (): string[] =>
+    (this.#db.prepare("SELECT id FROM swaps JOIN locks ON locks.swap = id JOIN messages ON messages.swap = id AND kind = 'agrees' WHERE closed = 0 AND created_at > ? AND EXISTS (SELECT 1 FROM watchers WHERE watchers.swap = id AND role = 'lightning')")
+      .all(this.now() - 3 * 86_400) as { id: string }[]).map(({ id }) => id);
 }

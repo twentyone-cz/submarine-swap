@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import config from '../../src/config/regtest.ts';
 import { appOf } from '../../src/server/app.ts';
 import { Electrum } from '../../src/server/electrum.ts';
+import { Locks } from '../../src/server/locks.ts';
 import { Notifier } from '../../src/server/notify.ts';
 import { Mempool } from '../../src/server/mempool.ts';
 import type { FeeSource } from '../../src/server/fees.ts';
@@ -19,7 +20,7 @@ export class Service {
   #rounds: NodeJS.Timeout | undefined;
   /** Komu odešlo upozornění. */
   readonly called: string[] = [];
-  readonly #store = new Store(':memory:', () => Math.floor(Date.now() / 1000));
+  readonly store = new Store(':memory:', () => Math.floor(Date.now() / 1000));
   readonly #fees: FeeSource;
   readonly #index: Index;
   readonly #electrs: Electrs;
@@ -46,9 +47,10 @@ export class Service {
     const url = `http://127.0.0.1:${(this.#server.address() as AddressInfo).port}`;
     this.#electrum = new Electrum(await this.#electrs.start());
     const chain = this.#source === 'electrs' ? this.#electrum : new Mempool(`${url}/x1`, config.network, fetch, 1);
-    const notifier = (this.#notifier = new Notifier(this.#store, chain, { key: 'klic', send: async (address) => (this.called.push(address.split('/').at(-1)!), 'sent') }));
-    this.#rounds = setInterval(() => void notifier.checkLocks(), 1_000);
-    app = appOf({ config, store: this.#store, fees: this.#fees, chain, notifier, dist: join(import.meta.dirname, '../../.cache/dist-regtest'), now: () => Math.floor(Date.now() / 1000), behindProxy: false });
+    const notifier = (this.#notifier = new Notifier(this.store, { key: 'klic', send: async (address) => (this.called.push(address.split('/').at(-1)!), 'sent') }));
+    const locks = new Locks(this.store, chain, notifier);
+    this.#rounds = setInterval(() => void locks.checkAll(), 1_000);
+    app = appOf({ config, store: this.store, fees: this.#fees, chain, locks, notifier, dist: join(import.meta.dirname, '../../.cache/dist-regtest'), now: () => Math.floor(Date.now() / 1000), behindProxy: false });
     return url;
   }
   async stop(): Promise<void> {
@@ -58,6 +60,6 @@ export class Service {
     await new Promise((done) => (this.#server ? this.#server.close(done) : done(undefined)));
     await this.#electrum?.close();
     this.#electrs.stop();
-    this.#store.close();
+    this.store.close();
   }
 }

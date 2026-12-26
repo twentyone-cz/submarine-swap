@@ -3,7 +3,7 @@ import { sha256 } from '@noble/hashes/sha2.js';
 import { hex } from '@scure/base';
 import { expect, test } from 'vitest';
 import type { Seen } from '../../src/core/chain.ts';
-import { planOf, type Remote, type Session } from '../../src/core/flow.ts';
+import { isReplaced, planOf, type Remote, type Session } from '../../src/core/flow.ts';
 import { LOCK_BLOCKS } from '../../src/core/limits.ts';
 import type { Role } from '../../src/core/messages.ts';
 import { base, bytes, invoice, NOW } from './make.ts';
@@ -156,4 +156,14 @@ test('předem připravená faktura odejde sama, jen když po zaplacení poplatku
   expect(step(s(), null, last)).toBe('offer');
   expect(planOf(s(), null, last + 1)).toMatchObject({ step: 'terms', why: ['faktura by mohla vypršet dřív, než se zámek potvrdí'] });
   expect(planOf(s(), null, NOW, [hex.encode(sha256(secret))])).toMatchObject({ step: 'terms', why: ['tahle faktura už byla použita'] });
+});
+
+test('vyměněnou fakturu Lightning strana přijme, jen dokud její souhlas neplatí', () => {
+  const other = { ...remote.terms!, invoice: 'jiná' };
+  const s = (change: Partial<Session> = {}, far: Partial<Remote> = {}) => isReplaced(session('lightning', change, { terms: other, ...far }));
+  expect(s()).toBe(true);
+  expect(s({}, { agrees })).toBe(false);
+  for (const payment of ['unknown', 'paid', 'failed'] as const) expect(s({ payment })).toBe(false);
+  expect(s({}, { terms: remote.terms! })).toBe(false);
+  expect(isReplaced(session('onchain', {}, { terms: other }))).toBe(false);
 });

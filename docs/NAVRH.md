@@ -59,6 +59,14 @@ Poplatek služby je konstanta v klientovi (`FEE_PPM`) a fakturu na jinou částk
 Když Anna BTC nezamkne, poplatek zůstává Bobovi jako kredit na další výměnu. Zrušit výměnu může Bob nejdřív hodinu po
 svém souhlasu s fakturou, protože do té doby může být Annina platba na cestě.
 
+**Jestli je zamčeno, si server ověřuje sám** (`src/server/locks.ts`), na slovo to nevěří ani jedné straně. Adresu zámku mu
+řeknou obě, Anna s fakturou a Bob se souhlasem, a když se neshodnou, výměna nepokračuje. Anna sama by mohla ukázat na cizí
+adresu, kde peníze leží, a připravit Boba o kredit. Bob sám by mohl ukázat na prázdnou, výměnu dokončit a vzít si kredit
+zpátky. Poplatek propadne, až je na té adrese potvrzená platba aspoň v dohodnuté výši. Platba, která na potvrzení teprve
+čeká, brání zrušení nejdéle den od souhlasu, a když řetězec nejde přečíst, po souhlasu se neruší nic. Kdo BTC opravdu
+zamkne a výměnu nedokončí, druhého o poplatek pořád připraví. Musí k tomu ale mít celou částku, zaplatit síťové poplatky a
+na vrácení čekat dva týdny, pokud mu ho druhý nepovolí dřív.
+
 ## Komu se musí věřit
 
 | Co by server mohl zkusit | Co se stane |
@@ -73,12 +81,13 @@ svém souhlasu s fakturou, protože do té doby může být Annina platba na ces
 
 Server zprávy mezi stranami nepřečte: klíč se počítá z kódu výměny, který je v odkazu za znakem `#` a prohlížeč ho nikam
 neposílá. Kód má 12 znaků (31^12 možností) a z něj se přes PBKDF2 (600 000 kol) spočítá číslo výměny i klíč ke zprávám
-(`openCode` v `src/core/seal.ts`). Na kódu nestojí peníze, jen soukromí: klíč k zámku vzniká zvlášť v prohlížeči každé strany. Ví jen částku, role,
-zda je zaplacený poplatek a že je zamčeno. Adresu zámku se dozví, protože se na ni prohlížeč ptá přes něj. Do logu
-se nezapisuje (nginx má pro `/api/` log vypnutý).
+(`openCode` v `src/core/seal.ts`). Na kódu nestojí peníze, jen soukromí: klíč k zámku vzniká zvlášť v prohlížeči každé
+strany. Ví jen částku, role, zda je zaplacený poplatek a že je zamčeno. Adresu zámku se dozví od obou stran, aby si ho
+mohl ověřit, a prohlížeč se na ni přes něj i ptá. Jakmile má zámek dost potvrzení nebo se poplatek vrátí jako kredit,
+server ji smaže. Do logu se nezapisuje (nginx má pro `/api/` log vypnutý).
 
 Kdo si zapne upozornění, o tom server ví navíc adresu jeho prohlížeče u doručovací služby (Google, Mozilla, Apple,
-Microsoft) a u Lightning strany do potvrzení i skript zámku. Smaže se s výměnou, nejpozději do měsíce.
+Microsoft). Smaže se s výměnou, nejpozději do měsíce.
 
 Zbývá jedno velké místo: **kód, který web pošle do prohlížeče.** Podvržený klient by ukrást mohl.
 
@@ -154,8 +163,7 @@ Kontrola přímo v prohlížeči (WAICT) je zatím jen prototyp. Až bude běžn
 - [x] Nasazení na swap.twentyone.cz
 - [x] Čtení skutečných bloků přes mempool.jednadvacet.org
 - [x] Zkouška proti skutečné LNbits a první výměna na mainnetu
-- [ ] Anna může serveru ohlásit zámek, který neposlala, a připravit tak Boba o kredit (sama tím nic nezíská).
-  Server by si to měl ověřit na řetězci
+- [x] Zámek si server ověřuje na řetězci, falešné ohlášení nikoho o kredit nepřipraví
 - [x] Zveřejnění repozitáře
 - [ ] Podepsané vydání, CI, balíček pro Umbrel
 - [ ] Veřejný seznam nabídek pro ty, kdo protistranu nemají
