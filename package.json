@@ -2,6 +2,7 @@
   "name": "swap21",
   "version": "0.0.0",
   "private": true,
+  "license": "AGPL-3.0-only",
   "type": "module",
   "description": "Atomický swap Lightning ↔ on-chain mezi dvěma lidmi. Server jen páruje.",
   "packageManager": "pnpm@10.33.2",

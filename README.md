@@ -52,6 +52,11 @@ Server je jeden proces v Node bez sestavování, data má v SQLite. Potřebuje L
 Chybu, která by někoho mohla připravit o peníze, prosím nepiš do veřejných issues. Nahlas ji soukromě přes
 **Security → Report a vulnerability**.
 
-## Použité písmo
+## Licence
 
-Barlow Semi Condensed pod licencí SIL OFL 1.1, text je v `src/web/public/fonts/OFL.txt`.
+Copyright (C) 2026 twentyone.cz
+
+Kód je pod [GNU AGPL verze 3](LICENSE). Smíš ho používat, upravovat i šířit. Kdo ho šíří nebo na něm provozuje službu
+s vlastními úpravami, musí je lidem, kteří ji používají, zpřístupnit pod stejnou licencí.
+
+Písmo Barlow Semi Condensed je pod SIL OFL 1.1, text je v `src/web/public/fonts/OFL.txt`.
