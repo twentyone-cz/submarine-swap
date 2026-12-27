@@ -153,7 +153,7 @@ každém jeho startu vystaví jednu zkušební fakturu na 1 sat (`src/server/fee
 
 ## Jak doložit, že běží zveřejněný kód
 
-Body 1, 2 a 4 (skript) už platí. Podepsaná vydání a pravidelná kontrola jsou připravené, začnou platit prvním vydáním.
+Body 1 až 4 platí, podepsaná vydání a denní kontrola od verze v1.0.0.
 
 Co běží na serveru, zvenku dokázat nejde. Proto na něm bezpečnost nesmí záviset a dokládá se klient:
 
@@ -183,7 +183,8 @@ Kontrola přímo v prohlížeči (WAICT) je zatím jen prototyp. Až bude běžn
 - [x] Zveřejnění repozitáře
 - [x] Záloha ověřená přečtením, lhůta na výběr a připomínky, návod pro případ, že web zmizí
 - [x] CI: typy, testy a opakovatelné sestavení při každé změně
-- [ ] První podepsané vydání, balíček pro Umbrel
+- [x] První podepsané vydání (v1.0.0) a denní kontrola webu proti němu
+- [ ] Balíček pro Umbrel
 - [ ] Veřejný seznam nabídek pro ty, kdo protistranu nemají
 - [ ] Zkouška s běžnými peněženkami (Phoenix, Zeus, Alby…) a upozornění na skutečných telefonech
 
