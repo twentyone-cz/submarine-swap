@@ -22,8 +22,9 @@ jobs:
         env:
           RELEASE: ${{ github.server_url }}/${{ github.repository }}/releases/latest/download
         run: |
-          # Dokud v repozitáři není klíč k vydáním, není s čím porovnávat. Jakmile tu je, musí všechno souhlasit.
-          if [ ! -f docs/vydani.pub ]; then echo '::notice::zatím není žádné podepsané vydání'; exit 0; fi
+          # Před prvním vydáním není s čím porovnávat. Jakmile existuje značka verze, musí všechno souhlasit.
+          tags=$(git ls-remote --tags origin 'v*')
+          if [ -z "$tags" ]; then echo '::notice::zatím není žádné podepsané vydání'; exit 0; fi
           mkdir vydani
           for file in SHA256SUMS SHA256SUMS.sig; do curl -fsSL --retry 3 -o "vydani/$file" "$RELEASE/$file"; done
           bash scripts/verify.sh vydani

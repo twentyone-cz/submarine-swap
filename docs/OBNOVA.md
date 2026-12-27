@@ -22,6 +22,8 @@ tar -xzf klient.tar.gz
 node scripts/serve.mjs klient
 ```
 
+Jestli balíček opravdu pochází od nás, se dá předem ověřit podle podpisu, postup je v [README](../README.md).
+
 **Ze zdrojového kódu.** Vyjde úplně stejná stránka, jen si ji sestavíš:
 
 ```bash

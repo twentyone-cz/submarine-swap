@@ -29,6 +29,14 @@ node scripts/manifest.mjs https://swap.twentyone.cz
 Každý řádek má začínat „souhlasí“. Když na webu zrovna běží jiná verze než ta v repozitáři, lišit se bude. Kontrola odhalí
 změnu pro všechny, ne podvrh poslaný jedinému člověku.
 
+Vydání na GitHubu jsou podepsaná klíčem, který na webovém serveru ani na GitHubu není. Stáhni z vydání všechny soubory do jedné
+složky a ověř je:
+
+```bash
+bash scripts/verify.sh ~/Downloads/v1.0.0
+node scripts/manifest.mjs https://swap.twentyone.cz ~/Downloads/v1.0.0/SHA256SUMS   # posílá web totéž?
+```
+
 ## Vývoj
 
 Potřebuješ Node 22 a pnpm.

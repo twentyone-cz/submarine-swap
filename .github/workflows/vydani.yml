@@ -1,0 +1,34 @@
+# Sestaví klienta k podpisu a uloží ho jako rozepsané vydání, které vidí jen správci repozitáře. Zveřejní se až s podpisem.
+name: připravit vydání
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Verze, třeba v1.0.0
+        required: true
+permissions:
+  contents: write
+jobs:
+  prepare:
+    if: github.server_url == 'https://github.com' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - run: corepack enable
+      - name: Sestavit
+        shell: bash # s pipefail, jinak by tee zakrylo chybu
+        env:
+          VERSION: ${{ inputs.version }}
+        run: bash scripts/release.sh prepare "$VERSION" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Uložit rozepsané vydání
+        env:
+          VERSION: ${{ inputs.version }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release create "$VERSION" --draft --target "$GITHUB_SHA" --title "$VERSION" --notes "Sestaveno z commitu $GITHUB_SHA. Jak vydání ověřit, je v README." ".cache/vydani/$VERSION/SHA256SUMS" ".cache/vydani/$VERSION/klient.tar.gz"

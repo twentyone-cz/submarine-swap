@@ -153,16 +153,15 @@ každém jeho startu vystaví jednu zkušební fakturu na 1 sat (`src/server/fee
 
 ## Jak doložit, že běží zveřejněný kód
 
-Body 1, 2 a 4 (skript) už platí. Na podepsaná vydání a pravidelnou kontrolu jsou připravené skripty, začnou platit prvním
-vydáním.
+Body 1, 2 a 4 (skript) už platí. Podepsaná vydání a pravidelná kontrola jsou připravené, začnou platit prvním vydáním.
 
 Co běží na serveru, zvenku dokázat nejde. Proto na něm bezpečnost nesmí záviset a dokládá se klient:
 
 1. **Klient je jen statická složka souborů.** Nic se nenačítá odjinud, přísná CSP, server do stránky nic nevkládá.
 2. **Opakovatelné sestavení.** Stejný commit dá komukoli stejné soubory bajt po bajtu (připnuté verze, zámek
-   závislostí, žádná data ani cesty z počítače ve výstupu). Ověří to `scripts/reproduce.sh`, později i CI při každém vydání.
-3. **Podepsané vydání** na GitHubu se seznamem otisků SHA-256 (`scripts/release.sh`). Podpisový klíč neleží na webovém serveru
-   ani na GitHubu, jeho veřejná část bude v `docs/vydani.pub` a podpis ověří `scripts/verify.sh`.
+   závislostí, žádná data ani cesty z počítače ve výstupu). Ověří to `scripts/reproduce.sh`, v CI při každé změně.
+3. **Podepsané vydání** na GitHubu se seznamem otisků SHA-256. Podpisový klíč neleží na webovém serveru, na GitHubu ani na
+   počítači, ze kterého se nasazuje. Jeho veřejná část je v `docs/vydani.pub` a podpis ověří `scripts/verify.sh`.
 4. **Veřejná kontrola.** Skript v repu stáhne web a porovná ho s vydáním. Jednou denně ho pouští CI mimo náš server
    (`.github/workflows/web.yml`) a kdykoli kdokoli další. Odhalí výměnu pro všechny, ne podvrh poslaný jedinému člověku.
 5. **Kdo nechce věřit webu, pustí si klienta sám:** z vydání s ověřeným otiskem (`scripts/serve.mjs`), později i jako aplikaci
@@ -184,7 +183,7 @@ Kontrola přímo v prohlížeči (WAICT) je zatím jen prototyp. Až bude běžn
 - [x] Zveřejnění repozitáře
 - [x] Záloha ověřená přečtením, lhůta na výběr a připomínky, návod pro případ, že web zmizí
 - [x] CI: typy, testy a opakovatelné sestavení při každé změně
-- [ ] První podepsané vydání (skripty jsou, chybí klíč), balíček pro Umbrel
+- [ ] První podepsané vydání, balíček pro Umbrel
 - [ ] Veřejný seznam nabídek pro ty, kdo protistranu nemají
 - [ ] Zkouška s běžnými peněženkami (Phoenix, Zeus, Alby…) a upozornění na skutečných telefonech
 
@@ -216,10 +215,24 @@ pnpm test:e2e         # dva prohlížeče proti celé službě (Chromium z Playw
 pnpm build            # klient do dist/
 bash scripts/reproduce.sh                       # sestaví dvakrát jinde a porovná
 node scripts/manifest.mjs https://swap.twentyone.cz   # porovná běžící web se sestaveným klientem
-bash scripts/release.sh v1.0.0 ~/.ssh/klíč             # podepsané vydání do .cache/vydani, nic neposílá
 ```
 
 Server běží přímo ze zdrojových souborů, nic se nepřekládá. Nastavení je v `.env.example`.
+
+## Vydání
+
+Vydává se commit, který běží na webu. Po každém nasazení, které mění klienta, musí následovat, jinak denní kontrola ohlásí
+neshodu.
+
+1. Na GitHubu se pustí „připravit vydání“ s číslem verze. Sestaví klienta a uloží rozepsané vydání se soubory `SHA256SUMS`
+   a `klient.tar.gz`.
+2. Kdo má klíč, stáhne si odtamtud `SHA256SUMS` a na svém počítači ho podepíše:
+   `ssh-keygen -Y sign -n swap21 -f swap21.pub SHA256SUMS`. Vznikne `SHA256SUMS.sig`.
+3. `bash scripts/release.sh finish v1.0.0 SHA256SUMS.sig` sestaví totéž znovu jinde než na GitHubu a podpis ověří proti
+   vlastnímu výsledku, takže se pozná sestavení podvržené jen na jednom místě. Potom vypíše příkazy, kterými se zveřejní.
+
+Podpis říká, že soubory vyšly z daného commitu, ne že je v něm všechno v pořádku. Škodlivou změnu ve zdrojovém kódu nezastaví,
+ta ale zůstane v historii repozitáře vidět.
 
 ## Provoz
 

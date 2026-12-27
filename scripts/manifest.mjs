@@ -19,7 +19,7 @@ const [site, file] = process.argv.slice(2);
 if (!site) {
   for (const [name, hash] of ofDist()) console.log(`${hash}  ${name}`);
 } else {
-  const wanted = file ? readFileSync(file, 'utf8').trim().split('\n').map((line) => line.split(/\s+/).reverse()) : ofDist();
+  const wanted = file ? readFileSync(file, 'utf8').trim().split('\n').filter((line) => !line.startsWith('#')).map((line) => line.split(/\s+/).reverse()) : ofDist();
   if (!wanted.some(([name]) => name === 'index.html')) throw new Error('v otiscích chybí index.html');
   const results = await Promise.all(wanted.map(async ([name, hash]) => {
     // Úvodní stránka určuje, co se spustí. Ptáme se na ni stejně jako prohlížeč.
