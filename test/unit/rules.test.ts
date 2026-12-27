@@ -102,6 +102,12 @@ test('sazba jde pod 1 sat/vB, ale výběr nikdy nesní víc než půlku částky
   expect(affordable({ sats: MIN_SATS }, 0.39)).toBe(0.39);
   expect(affordable({ sats: MIN_SATS }, 300) * CLAIM_VSIZE).toBeLessThanOrEqual(Number(MIN_SATS) / 2);
   expect(affordable({ sats: MIN_SATS }, 300)).toBeGreaterThan(30);
+  // Poslední den před koncem zámku je lepší zaplatit skoro všechno než nedostat nic.
+  expect(affordable({ sats: MIN_SATS }, 300, CLAIM_MARGIN + 1)).toBe(affordable({ sats: MIN_SATS }, 300));
+  for (const left of [CLAIM_MARGIN, 1, 0]) {
+    expect(affordable({ sats: MIN_SATS }, 300, left)).toBe(56.25);
+    expect(affordable({ sats: MIN_SATS }, 0.39, left)).toBe(0.39);
+  }
 });
 
 test('vrácení se podepíše, jen když platba jistě neprošla', () => {

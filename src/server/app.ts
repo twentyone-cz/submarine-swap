@@ -166,6 +166,7 @@ export function appOf({ config, store, fees, chain, locks, notifier, dist, now, 
     }
     if (what === 'notify') {
       limit(who, 'notify', 20);
+      if (body.address === null) return store.quiet(id, token), {};
       if (!notifier || !isPushAddress(body.address)) throw new Refused(400, 'upozornění pro tenhle prohlížeč neumíme');
       store.watch(id, token, body.address);
       return {};

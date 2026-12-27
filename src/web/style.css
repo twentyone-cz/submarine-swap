@@ -171,6 +171,8 @@ aside { margin-top: 2rem; }
 .waiting::before { content: ""; flex: none; width: .7rem; aspect-ratio: 1; border-radius: 50%; background: var(--oranzova); }
 @media (prefers-reduced-motion: no-preference) { .waiting::before { animation: puls 1.6s ease-in-out infinite; } @keyframes puls { 50% { opacity: .25; } } }
 .error { color: var(--error); font-weight: 600; }
+.warning, .deadline { border-left: 4px solid var(--oranzova); padding-left: .8rem; }
+.outcome { margin-bottom: 1rem; } .outcome legend { font-size: 1.1rem; } .outcome .check { margin-bottom: .5rem; }
 [hidden] { display: none !important; }
 .trouble { color: var(--muted); border-left: 4px solid var(--oranzova); padding-left: .8rem; }
 details { margin: 1.25rem 0; border-top: 1px solid var(--line); padding-top: .9rem; }

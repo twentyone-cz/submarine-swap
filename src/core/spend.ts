@@ -5,7 +5,7 @@ import { hex } from '@scure/base';
 import { SigHash, Transaction } from '@scure/btc-signer';
 import { type Contract, outputOf, type Path } from './contract.ts';
 import { LOWEST_RATE } from './chain.ts';
-import { LOCK_BLOCKS } from './limits.ts';
+import { CLAIM_MARGIN, LOCK_BLOCKS } from './limits.ts';
 
 export interface Coin {
   txid: string;
@@ -29,8 +29,12 @@ export interface Signed {
 const DUST = 330n;
 /** Velikost výběru ze zámku, nejčastější a nejdražší z cest, které někdo platí sám. */
 export const CLAIM_VSIZE = 160;
-/** Nejvyšší sazba, která nesní víc než půlku částky. U malých výměn je lepší počkat než nevybrat nic. */
-export const affordable = ({ sats }: Pick<Coin, 'sats'>, rate: number): number => Math.max(LOWEST_RATE, Math.min(rate, Math.floor((Number(sats) * 50) / CLAIM_VSIZE) / 100));
+/**
+ * Nejvyšší sazba, jakou má smysl dát. Poplatek běžně nesní víc než půlku částky, u malých výměn je lepší počkat. Když ale
+ * z doby zámku zbývá jen rezerva na výběr, smí devět desetin: kdo ji promešká, nemá nic. `left`: kolik bloků ještě zbývá.
+ */
+export const affordable = ({ sats }: Pick<Coin, 'sats'>, rate: number, left = Infinity): number =>
+  Math.max(LOWEST_RATE, Math.min(rate, Math.floor((Number(sats) * (left > CLAIM_MARGIN ? 50 : 90)) / CLAIM_VSIZE) / 100));
 const NO_SIGNATURE = new Uint8Array(64);
 
 function build({ contract, coin, to }: Send, sats: bigint, sequence: number): Transaction {

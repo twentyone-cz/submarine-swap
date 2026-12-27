@@ -1,0 +1,30 @@
+# Jednou denně zvenku: posílá web přesně to, co je v posledním podepsaném vydání?
+name: web odpovídá vydání
+on:
+  schedule:
+    - cron: '17 5 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  web:
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+      - name: Porovnat web s vydáním
+        env:
+          RELEASE: ${{ github.server_url }}/${{ github.repository }}/releases/latest/download
+        run: |
+          # Dokud v repozitáři není klíč k vydáním, není s čím porovnávat. Jakmile tu je, musí všechno souhlasit.
+          if [ ! -f docs/vydani.pub ]; then echo '::notice::zatím není žádné podepsané vydání'; exit 0; fi
+          mkdir vydani
+          for file in SHA256SUMS SHA256SUMS.sig; do curl -fsSL --retry 3 -o "vydani/$file" "$RELEASE/$file"; done
+          bash scripts/verify.sh vydani
+          node scripts/manifest.mjs https://swap.twentyone.cz vydani/SHA256SUMS

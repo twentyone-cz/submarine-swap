@@ -4,7 +4,7 @@ import * as memory from './memory.ts';
 import { flash, mayNotify, stayAwake, stopFlashing } from './notice.ts';
 import { readOffer, Swap } from './swap.ts';
 import { sentence } from './ui.ts';
-import { home, invitation, isOver, isTurn, keyOf, message, progress, showNotice, showTrouble } from './views.ts';
+import { home, invitation, isOver, isTurn, keyOf, message, progress, showDeadline, showNotice, showTrouble } from './views.ts';
 
 const app = document.getElementById('app')!;
 const TITLE = document.title;
@@ -38,8 +38,8 @@ function openSwap(session: Session): void {
       if (drawn !== keyOf(swap)) {
         drawn = keyOf(swap);
         const { title, node } = progress(swap);
-        // Poplatek se může zaplatit zrovna, když si druhá strana chystá fakturu. Co má rozepsané, jí zůstane.
-        const typed = [...app.querySelectorAll<HTMLInputElement>('[name=invoice], [name=address]')];
+        // Krok se může změnit zrovna, když uživatel píše: druhá strana zaplatí poplatek, načte se řetězec. Co má rozepsané, mu zůstane.
+        const typed = [...app.querySelectorAll<HTMLInputElement>('[name=invoice], [name=address], [name=proof]')];
         const active = typed.find((old) => old === document.activeElement)?.name;
         show(node, `${title} · Submarine Swap 21`);
         for (const { name, value } of typed) {
@@ -51,6 +51,7 @@ function openSwap(session: Session): void {
         step = swap.plan.step;
       }
       showTrouble(app, swap);
+      showDeadline(app, swap);
       showNotice(app, swap);
     };
     // Znovu z paměti: mezi kliknutím a zámkem mohlo zapisovat jiné okno.

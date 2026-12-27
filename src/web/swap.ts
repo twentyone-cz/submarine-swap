@@ -2,18 +2,18 @@
 import { schnorr } from '@noble/curves/secp256k1.js';
 import { hex } from '@scure/base';
 import config from '#config';
-import { draftProblems, feeProblems, isProof, lockProblems, releaseProblems } from '../core/checks.ts';
+import { blocksLeft, draftProblems, feeProblems, isProof, lockProblems, releaseProblems } from '../core/checks.ts';
 import { outputOf } from '../core/contract.ts';
 import { dealOf, type Offer } from '../core/deal.ts';
 import type { Chain, Seen } from '../core/chain.ts';
 import { Explorers } from '../core/explorer.ts';
-import { isReplaced, type Plan, planOf, publicKeyOf, type Remote, type Session } from '../core/flow.ts';
+import { isReplaced, type Plan, planOf, publicKeyOf, type Remote, type Session, type Step } from '../core/flow.ts';
 import { readInvoice } from '../core/invoice.ts';
-import { confirmationsFor, LOCK_BLOCKS } from '../core/limits.ts';
+import { CLAIM_MARGIN, confirmationsFor, LOCK_BLOCKS } from '../core/limits.ts';
 import { AUTHOR, type Kind, type Messages, other, plain, readMessage, type Role, signatureOf } from '../core/messages.ts';
 import { ProvenChain } from '../core/proven.ts';
 import { newCode, open, openCode, seal } from '../core/seal.ts';
-import { affordable, agreeToReturn, claim, refund, returnNow, type Signed } from '../core/spend.ts';
+import { affordable, agreeToReturn, claim, type Coin, refund, returnNow, type Signed } from '../core/spend.ts';
 import * as memory from './memory.ts';
 import { subscribe } from './notice.ts';
 import * as service from './service.ts';
@@ -21,6 +21,8 @@ import * as service from './service.ts';
 export const now = (): number => Math.floor(Date.now() / 1000);
 const ours = new ProvenChain(service.chain, config.easiestBlock);
 const publicOnes = new Explorers(config.explorers);
+/** Tady už se nic nestane, takže není koho volat zpátky. */
+const ENDED = new Set<Step>(['done', 'returned', 'released', 'late']);
 
 const fresh = (part: Pick<Session, 'id' | 'role' | 'creator' | 'linkKey' | 'code' | 'token' | 'offer'>, joined: boolean): Session => ({
   v: 1, network: config.network, secretKey: hex.encode(schnorr.utils.randomSecretKey()), createdAt: now(), backup: false, payment: 'not-shown',
@@ -35,6 +37,7 @@ export async function createSwap(role: Role, offer: Offer): Promise<Session> {
   const { token } = await service.create({ id, lockSats: Number(offer.lockSats), role, offer: box });
   const session = fresh({ id, role, creator: true, linkKey, code, token, offer }, false);
   memory.save(session);
+  memory.keep();
   return session;
 }
 
@@ -55,6 +58,7 @@ export async function acceptSwap(id: string, linkKey: string, { creator, lockSat
   const { token } = await service.join(id);
   const session = fresh({ id, role: other(creator), creator: false, linkKey, ...(code && { code }), token, offer: { lockSats, payer } }, true);
   memory.save(session);
+  memory.keep();
   return session;
 }
 
@@ -68,6 +72,8 @@ export class Swap {
   blind = false;
   /** Co se teď nedaří na pozadí. Zkouší se to dál. */
   trouble = '';
+  /** Fakturu ukázala už tahle otevřená stránka. Kdo se vrátil později nebo ze zálohy, toho se nejdřív ptáme, jestli není zaplacená. */
+  invoiceShown = false;
   readonly #changed: () => void;
   #lookedAt = 0;
   #marked = false;
@@ -164,7 +170,11 @@ export class Swap {
       if (agreed.feeRate > Math.max(10, 3 * (await this.chain.feeRate()))) throw new Error('protistrana navrhla přehnaný poplatek za vrácení');
       await this.#broadcast(() => returnNow({ contract, coin: seen.coin, to: session.pinned!.returnTo, feeRate: agreed.feeRate }, signatureOf(agreed), hex.decode(session.secretKey)));
     }
+    if (session.notify && ENDED.has(plan.step)) await service.quiet(session.id, session.token).then(() => this.#save({ notify: false }), () => {});
   }
+
+  /** Lhůta tlačí jen Lightning stranu. On-chain straně BTC po konci zámku nikdo nevezme. */
+  #affordable = (coin: Coin, rate: number): number => affordable(coin, rate, this.session.role === 'lightning' ? (this.left ?? undefined) : undefined);
 
   /** Pošle transakci a zapamatuje si ji. Dokud ji není vidět na řetězci, zkouší to po minutě znovu. */
   async #broadcast(make: (feeRate: number) => Signed, rate?: number): Promise<void> {
@@ -172,7 +182,7 @@ export class Swap {
     if (!rate && sent && now() - sent.at < 60) return;
     const coin = this.session.coin ?? this.seen!.coin;
     const send = async (wanted: number) => {
-      const feeRate = affordable(coin, wanted);
+      const feeRate = this.#affordable(coin, wanted);
       const tx = make(feeRate);
       await this.chain.send(tx.hex);
       this.#lookedAt = 0;
@@ -264,17 +274,24 @@ export class Swap {
     await service.notify(this.session.id, this.session.token, address);
     this.#save({ notify: true });
   }
-  saveBackup(): void {
+  downloadBackup(): void {
     const url = URL.createObjectURL(new Blob([memory.backupText(this.session)], { type: 'application/json' }));
     const link = document.createElement('a');
     link.href = url;
     link.download = `swap21-${this.session.id.slice(0, 6)}.json`;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  }
+  /** Že prohlížeč soubor opravdu uložil, se jinak než jeho přečtením zjistit nedá. */
+  checkBackup(text: string): void {
+    memory.checkBackup(text, this.session);
     this.#save({ backup: true });
   }
   /** Od téhle chvíle mohl uživatel zaplatit, takže se vrácení už nikdy nepodepíše samo. */
-  showInvoice = (): void => this.#save({ payment: 'unknown' });
+  showInvoice(): void {
+    this.invoiceShown = true;
+    this.#save({ payment: 'unknown' });
+  }
   provePayment(text: FormDataEntryValue | null): void {
     const proof = String(text ?? '').trim().toLowerCase();
     if (!isProof(proof, this.plan.invoice!.hash)) throw new Error('tohle není doklad k téhle platbě; hledej 64 znaků označených jako preimage');
@@ -286,9 +303,19 @@ export class Swap {
     const { tip } = this.chain;
     return tip && tip + 1 - (this.seen?.lock.confirmations ?? 0) + LOCK_BLOCKS;
   }
+  /** Kolik bloků zbývá, než si on-chain strana může vzít BTC zpět. Dokud se zámek nepotvrdí, lhůta neběží. */
+  get left(): number | null {
+    const confirmations = this.seen?.lock.confirmations;
+    return confirmations ? blocksLeft(confirmations) : null;
+  }
   /** Zrušení po dohodě. Faktura ještě nebyla ukázaná, takže vrácení nic neohrozí. */
   giveBack(): void {
     if (this.session.payment !== 'not-shown') throw new Error('fakturu už stránka ukázala, potvrď nejdřív, že platba neprošla');
+    this.paymentFailed();
+  }
+  /** Jak platba podle peněženky dopadla. Vrácení nejde vzít zpět, takže nejistota znamená počkat. */
+  confirmFailed(outcome: FormDataEntryValue | null): void {
+    if (outcome !== 'none' && outcome !== 'failed') throw new Error('dokud není jisté, že platba neprošla, vrácení nepotvrzuj. Visící platba se nejpozději asi do dvou týdnů vyřeší sama a doklad jde vložit i potom');
     this.paymentFailed();
   }
   paymentFailed(): void {
@@ -307,7 +334,13 @@ export class Swap {
   }
   async speedUp(): Promise<void> {
     const { session, plan } = this;
-    const rate = Math.max(await this.chain.feeRate(), Math.ceil(((session.sent?.feeRate ?? 0) + 1) * 10) / 10); // starší uzly chtějí aspoň o 1 víc
+    const had = session.sent?.feeRate ?? 0;
+    const rate = this.#affordable(session.coin!, Math.max(await this.chain.feeRate(), Math.ceil((had + 1) * 10) / 10)); // starší uzly chtějí aspoň o 1 víc
+    if (rate <= had) {
+      throw new Error((this.left ?? Infinity) > CLAIM_MARGIN
+        ? 'víc teď dát nejde, poplatek by snědl přes půlku částky. Transakce v síti čeká dál a poslední den před koncem zámku se strop zvedne'
+        : 'víc už dát nejde, poplatek by snědl skoro celou částku. Transakce v síti čeká dál');
+    }
     await this.#broadcast((feeRate) => claim({ contract: plan.contract!, coin: session.coin!, to: session.claimTo!, feeRate }, hex.decode(session.proof!), hex.decode(session.secretKey)), rate);
   }
   async takeBack(): Promise<void> {

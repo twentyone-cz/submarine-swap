@@ -153,17 +153,25 @@ export async function offer(page: Page) {
   await press(page, 'Pokračovat');
   return { amount, address, hash: r_hash };
 }
+/** Uloží zálohu a ukáže ji stránce, jinak dál nepustí. */
+export async function backUp(page: Page): Promise<Buffer> {
+  const [download] = await Promise.all([page.waitForEvent('download'), press(page, 'Uložit zálohu')]);
+  const buffer = readFileSync(await download.path());
+  await page.setInputFiles('[name=backup]', { name: download.suggestedFilename(), mimeType: 'application/json', buffer });
+  await press(page, 'Zkontrolovat a pokračovat');
+  return buffer;
+}
 /** On-chain strana: faktura (pokud ji nemá připravenou), záloha, zámek. */
 export async function lock(page: Page, ready?: Awaited<ReturnType<typeof offer>>) {
   if (!ready) await step(page, 'terms');
   const { amount, address, hash } = ready ?? (await offer(page));
   await step(page, 'backup');
-  const [download] = await Promise.all([page.waitForEvent('download'), press(page, 'Uložit zálohu')]);
+  const backup = await backUp(page);
   await step(page, 'lock');
   const returnBlock = numberOf(await value(page, 'return-block'));
   await shot(page, `zamek-${amount}`);
   await world.chain.rpc('sendtoaddress', await value(page, 'address'), Number(await value(page, 'amount')));
-  return { amount: BigInt(amount), address, returnBlock, hash, backup: readFileSync(await download.path()) };
+  return { amount: BigInt(amount), address, returnBlock, hash, backup };
 }
 /** Číslo výměny a přístupový klíč, jak si je pamatuje prohlížeč. */
 export const sessionOf = (page: Page): Promise<{ id: string; token: string }> =>

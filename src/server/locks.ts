@@ -7,6 +7,9 @@ import type { Answer, Source } from '../core/proven.ts';
 import type { Notifier } from './notify.ts';
 import { Refused, type Store } from './store.ts';
 
+/** Kdy po zámku připomenout Lightning straně, že jí možná zbývá vybrat BTC. Zámek trvá asi 15 dní, v rychlých týdnech 14. */
+const REMIND = [1, 7, 13].map((days) => days * 86_400);
+
 /** Kolik potvrzení má platba, která na zámek stačí. 0 = čeká na blok, undefined = žádná taková není. */
 function depthOf({ tip, txs }: Answer, script: string, sats: bigint): number | undefined {
   const depths = txs.filter(({ raw }) => {
@@ -38,9 +41,10 @@ export class Locks {
     if (this.#store.settled(id)) void this.#notifier?.call(id, 'lightning');
     return true;
   }
-  /** Zámky, na které čeká někdo se zapnutým upozorněním. */
+  /** Zámky, na které čeká někdo se zapnutým upozorněním, a připomínky těm, kdo ještě neskončili. */
   async checkAll(): Promise<void> {
     for (const id of this.#store.awaited()) await this.settle(id).catch(() => {}); // řetězec teď nejde přečíst, zkusí se to za chvíli
+    for (const id of this.#store.overdue(REMIND)) void this.#notifier?.call(id, 'lightning');
   }
   /** Před zrušením: platba, která do zámku dorazila nebo je na cestě, mu brání. */
   async beforeCancel(id: string): Promise<void> {

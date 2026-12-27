@@ -3,7 +3,7 @@ import config from '#config';
 import { type Deal, dealOf, MIN_SATS, type Payer } from '../core/deal.ts';
 import type { Session, Step } from '../core/flow.ts';
 import { saneRate } from '../core/chain.ts';
-import { confirmationsFor, invoiceValidAtLock, LOCK_BLOCKS, LOCK_OFFER_WINDOW } from '../core/limits.ts';
+import { CLAIM_MARGIN, confirmationsFor, invoiceValidAtLock, LOCK_BLOCKS, LOCK_OFFER_WINDOW } from '../core/limits.ts';
 import { type Messages, other, type Role } from '../core/messages.ts';
 import { partOf, readCode, readLinkPart, showCode } from '../core/seal.ts';
 import { CLAIM_VSIZE } from '../core/spend.ts';
@@ -16,6 +16,7 @@ import { acceptSwap, createSwap, type Swap } from './swap.ts';
 import { block, btc, type Child, clock, copyable, field, form, h, nbsp, qr, sats, sentence } from './ui.ts';
 
 const NAME: Record<Role, string> = { onchain: 'on-chain', lightning: 'Lightning' };
+const GUIDE = 'https://github.com/twentyone-cz/submarine-swap/blob/main/docs/OBNOVA.md';
 export const go = (hash: string): void => void (location.hash = hash);
 
 // ── souhrn: kdo co pošle a dostane ─────────────────────────────
@@ -152,13 +153,15 @@ export function home(): HTMLElement {
       h('li', {}, 'BTC leží v zámku na bitcoinovém řetězci. Otevře ho jen doklad o zaplacení faktury, po lhůtě ten, kdo do něj poslal, nebo oba společně. My k němu klíč nemáme.'),
       h('li', {}, 'Klíče vznikají ve tvém prohlížeči a nikam se neposílají. Zprávy s protistranou jsou zašifrované a klíč k nim je jen v odkazu a kódu výměny, takže je posílej soukromě.'),
       h('li', {}, 'Že jsou BTC opravdu v zámku, si tvůj prohlížeč ověří sám podle důkazu z bloku.'),
-      h('li', {}, 'Kdybychom zmizeli uprostřed výměny, dokončíš ji nebo dostaneš BTC zpět i bez nás, přes veřejné průzkumníky řetězce.'))),
+      h('li', {}, 'Co o výměně víme my: částku, kdo je na které straně, jestli je zaplacený poplatek, a adresu zámku. Přes nás jde do sítě i transakce, která zámek otevírá, a v ní je vidět adresa, kam BTC jdou. Jako každý web vidíme taky tvoji IP adresu. Zprávy mezi vámi, třeba fakturu, nepřečteme.'),
+      h('li', {}, 'Kdyby naše služba uprostřed výměny přestala fungovat, dokončíš ji nebo dostaneš BTC zpět i bez ní, přes veřejné průzkumníky řetězce. Kdyby zmizel i tenhle web, otevřeš zálohu ', h('a', { href: GUIDE, target: '_blank', rel: 'noopener noreferrer' }, 'podle návodu'), ' na svém počítači.'))),
     h('section', {}, h('h2', {}, 'Kolik to stojí'), h('ul', { class: 'how' },
       h('li', {}, 'Poplatek z vyměněné částky zaplatíte oba, každý ', half(), ', nebo ho vezme na sebe jeden z vás, pak je to 0,21 %. Volí se při zakládání a protistrana to vidí, než výměnu přijme.'),
       h('li', {}, 'Síťové poplatky si platí každý sám: on-chain strana poslání do zámku, Lightning strana cestu platby a výběr ze zámku.'),
       h('li', {}, 'Když protistrana BTC nezamkne, zaplacený poplatek ti zůstane jako kredit na další výměnu. Po zamčení se už nevrací, ani když platba neprojde.'))),
     h('section', {}, h('h2', {}, 'Co je dobré vědět'), h('ul', { class: 'how' },
       h('li', {}, 'Služba je nová. Začni malou částkou a vždycky si ulož zálohu, kterou ti stránka nabídne.'),
+      h('li', {}, 'Zálohu nikomu neposílej, ani protistraně, ani nám. Kdo ji má, může tě o BTC připravit.'),
       h('li', {}, 'Stránku nech během výměny otevřenou. Obrazovka nezhasne a rozbliká se, až budeš na řadě. Když potřebuješ odejít, zapni si ve výměně upozornění a ozveme se, až budeš na řadě. Kdyby se stránka zavřela, vrať se přes svůj odkaz ve stejném prohlížeči nebo přes zálohu.'),
       needsHomeScreen() && h('li', {}, 'Na iPhonu a iPadu upozornění fungují jen ze stránky na ploše. Než výměnu začneš, dej Sdílet a Přidat na plochu, otevři ji odtud a založ výměnu tam, nebo tam zadej kód od protistrany. Rozdělané výměny se mezi Safari a plochou nepřenášejí.'),
       h('li', {}, 'Zrušit výměnu jde i po zamčení BTC, když s tím souhlasíte oba. Lightning strana to potvrdí na své stránce a BTC se vrátí bez čekání na konec zámku. Poplatek za výměnu se už nevrací a síťový poplatek za vrácení zaplatí on-chain strana.'),
@@ -167,8 +170,11 @@ export function home(): HTMLElement {
     h('section', {}, h('h2', {}, 'Obnovit ze zálohy'), form('Otevřít zálohu', async (data) => {
       const session = memory.restore(await (data.get('file') as File).text());
       go(partOf(session));
-    }, h('label', { class: 'field' }, h('span', { class: 'label' }, 'Soubor swap21-….json'), h('input', { type: 'file', name: 'file', accept: '.json,application/json', required: true })))));
+    }, backupFile('Soubor swap21-….json', 'file'))));
 }
+
+/** Výběr souboru se zálohou. Čte ho jen prohlížeč. */
+const backupFile = (label: string, name: string) => h('label', { class: 'field' }, h('span', { class: 'label' }, label), h('input', { type: 'file', name, accept: '.json,application/json', required: true }));
 
 // ── pozvánka pro protistranu ───────────────────────────────────
 
@@ -214,7 +220,14 @@ const giveBackBox = (swap: Swap) => h('details', { class: 'cancel' }, h('summary
 /** Od kterého bloku si on-chain strana může vzít BTC sama. */
 const returnLine = (swap: Swap) => swap.returnBlock !== null && h('p', {}, 'Kdyby protistrana přestala reagovat, můžeš si BTC vzít zpátky v bloku ', h('strong', { 'data-name': 'return-block' }, block(swap.returnBlock)),
   swap.seen?.lock.confirmations ? '. Zálohu si do té doby nech.' : '.');
-const backupBox = (swap: Swap, text: string) => [h('p', {}, text), form('Uložit zálohu', () => swap.saveBackup())];
+const KEEP_SAFE = 'Zálohu nikomu neposílej, ani protistraně, ani nám. Kdo ji má, může tě o BTC připravit, protistrana hned. Nejlíp jí bude ve správci hesel nebo v jiném zařízení.';
+/** Dál to pustí až soubor, který jde přečíst. Stažení, které tiše selhalo, by se jinak poznalo, až když je pozdě. */
+const backupBox = (swap: Swap, text: string) => [h('p', {}, text), h('p', { class: 'warning' }, KEEP_SAFE),
+  form('Uložit zálohu', () => swap.downloadBackup()),
+  form('Zkontrolovat a pokračovat', async (d) => swap.checkBackup(await (d.get('backup') as File).text()), backupFile('Vyber soubor, který se právě uložil', 'backup')),
+  h('p', { class: 'note' }, 'Tím se ověří, že se záloha opravdu uložila. Soubor nikam neodejde, přečte ho jen tvůj prohlížeč. Když ho uložit nejde, výměnu zruš a založ novou v jiném prohlížeči.')];
+/** Soubor se může ztratit i později, a po zaplacení je v něm navíc doklad. */
+const backupAgain = (swap: Swap) => h('details', { class: 'again' }, h('summary', {}, 'Uložit zálohu znovu'), h('p', {}, KEEP_SAFE), form('Stáhnout zálohu', () => swap.downloadBackup()));
 const reasons = (why: string[]) => why.map((w) => h('p', { class: 'error' }, sentence(w)));
 
 function feeStep(swap: Swap): Child[] {
@@ -244,14 +257,22 @@ function payStep(swap: Swap): Child[] {
     if (!session.backup) return [...backupBox(swap, 'BTC jsou v zámku a zámek je v pořádku. Než zaplatíš, ulož si zálohu. Kdyby se prohlížeč zavřel, dostaneš se s ní k BTC odkudkoli.'), giveBackBox(swap)];
     return [h('p', {}, `BTC jsou v zámku a zámek je v pořádku. Zaplať teď ${sats(deal.invoiceSats)} přímo protistraně, najednou a z jedné peněženky${soon(swap)}.`), form('Ukázat fakturu', () => swap.showInvoice()), giveBackBox(swap)];
   }
+  if (!swap.invoiceShown) {
+    return [h('p', {}, `Podívej se do historie peněženky, jestli z ní platba ${sats(deal.invoiceSats)} protistraně už neodešla. Když je zaplacená, vlož doklad a BTC budou tvoje. Podruhé ji neplať.`), ...paidOrNot(swap),
+      h('details', { class: 'cancel' }, h('summary', {}, 'Ještě není zaplacená'), h('p', {}, 'Fakturu si nech ukázat, jen když v peněžence žádná taková platba není, ani čekající.'), form('Ukázat fakturu', () => swap.showInvoice()))];
+  }
   return [h('p', {}, `Zaplať ${sats(deal.invoiceSats)} přímo protistraně${soon(swap)}. Potom sem vlož doklad o platbě, tím se zámek otevře.`), ...bolt11(session.pinned!.invoice, 'invoice'), ...paidOrNot(swap)];
 }
+const outcome = (value: string, text: string) => h('label', { class: 'check' }, h('input', { type: 'radio', name: 'outcome', value, required: true }), h('span', {}, text));
 function paidOrNot(swap: Swap): Child[] {
   return [
     form('Vybrat BTC', (d) => swap.provePayment(d.get('proof')), proofField()),
     h('details', { class: 'cancel' }, h('summary', {}, 'Platba neprošla, zrušit výměnu'),
-      h('p', {}, 'Vrácení potvrď, jen když fakturu nikdo nezaplatil, nebo když peněženka platbu ukazuje jako neúspěšnou. Dokud platba visí, čekej: ještě může projít a BTC už by byly pryč.'),
-      form('Vrátit BTC protistraně', () => swap.paymentFailed(), h('label', { class: 'check' }, h('input', { type: 'checkbox', required: true }), h('span', {}, 'Žádná platba neprošla ani nevisí a tuhle fakturu už nikdy nezaplatím, ani z historie peněženky.')))),
+      h('p', {}, `Vrácení nejde vzít zpátky. Kdyby platba prošla až po něm, přijdeš o celých ${sats(swap.plan.deal.invoiceSats)}. Najdi ji proto nejdřív v historii peněženky.`),
+      form('Vrátit BTC protistraně', (d) => swap.confirmFailed(d.get('outcome')),
+        h('fieldset', { class: 'outcome' }, h('legend', {}, 'Co ukazuje peněženka?'),
+          outcome('none', 'Fakturu nikdo platit nezkoušel.'), outcome('failed', 'Platba selhala, peníze zůstaly v peněžence.'), outcome('pending', 'Platba čeká, visí, nebo výsledek není jasný.')),
+        h('label', { class: 'check' }, h('input', { type: 'checkbox', required: true }), h('span', {}, 'Tuhle fakturu už nikdy nezaplatím, ani z historie peněženky.')))),
   ];
 }
 
@@ -312,7 +333,7 @@ const STEPS: Record<Step, (swap: Swap) => Made> = {
   terms: (s) => ['Vlož svou Lightning fakturu', ...reasons(s.plan.why), h('p', {}, 'Vystav fakturu přesně na tuhle částku:'), ...termsForm(s)],
   offer: () => ['Posílám fakturu protistraně', waiting('Poplatek je zaplacený, předávám připravenou fakturu.')],
   'await-agree': (s) => ['Protistrana kontroluje fakturu', waiting('Její prohlížeč si skládá stejný zámek jako tvůj. Když je otevřený, trvá to pár vteřin.'), cancelBox(s, 'Protistrana dostane poplatek zpátky jako kredit.')],
-  backup: (s) => ['Ulož si zálohu', ...backupBox(s, 'Je v ní klíč, kterým si BTC vezmeš zpátky, kdyby protistrana zmizela. Bez zálohy a bez tohohle prohlížeče by zůstaly v zámku.')],
+  backup: (s) => ['Ulož si zálohu', ...backupBox(s, 'Je v ní klíč, kterým si BTC vezmeš zpátky, kdyby protistrana zmizela. Bez zálohy a bez tohohle prohlížeče by zůstaly v zámku.'), cancelBox(s, 'Zatím od tebe nic neodešlo. Protistrana dostane poplatek zpátky jako kredit.')],
   lock: (s) => ['Zamkni BTC', ...lockStep(s)],
   stale: (s) => ['Na adresu už nic neposílej', ...reasons(s.plan.why), h('p', {}, 'Jestli platba už odešla, nech stránku otevřenou: jakmile se objeví, výměna může pokračovat, nebo ji protistrana vrátí.'), cancelBox(s, 'Zruš ji jen v případě, že od tebe nic neodešlo.')],
   'await-payment': (s) => ['Protistrana platí fakturu',
@@ -331,7 +352,7 @@ const STEPS: Record<Step, (swap: Swap) => Made> = {
   'await-confirmation': (s) => ['BTC jsou na cestě do zámku',
     waiting(`Potvrzení: ${s.seen!.lock.confirmations} z ${confirmationsFor(s.plan.deal.lockSats)}. Jeden blok trvá v průměru deset minut.`), lockOnMempool(s),
     s.session.role === 'lightning' ? [h('p', {}, 'Nic zatím neplať.'), s.session.payment === 'not-shown' && giveBackBox(s)] : [returnLine(s), askToCancel()]],
-  pay: (s) => ['Zaplať fakturu protistrany', lockOnMempool(s), ...payStep(s)],
+  pay: (s) => [s.session.payment === 'not-shown' || s.invoiceShown ? 'Zaplať fakturu protistrany' : 'Je faktura už zaplacená?', lockOnMempool(s), ...payStep(s)],
   resolve: (s) => ['Jak dopadla tvoje platba?', ...reasons(s.plan.why), h('p', {}, 'Fakturu teď už neplať. Pokud už zaplacená je, vlož doklad a BTC budou tvoje.'), lockOnMempool(s), ...paidOrNot(s)],
   claim: () => ['Vybírám BTC ze zámku', h('p', {}, 'Doklad souhlasí. Nech stránku otevřenou, dokud se transakce nepotvrdí.'), waiting('Posílám transakci do sítě.')],
   claiming: (s) => ['BTC jsou na cestě k tobě', copyable('Transakce', s.seen!.spent!.txid, 'txid'), onMempool(s), waiting('Čekám na první potvrzení. Stránku do té doby nezavírej.'),
@@ -346,8 +367,8 @@ const STEPS: Record<Step, (swap: Swap) => Made> = {
 };
 
 /** Podle tohohle se pozná, jestli je co překreslit. Rozepsaný formulář se jinak nechává být. */
-export const keyOf = ({ plan, session, seen, returnBlock }: Swap): string =>
-  JSON.stringify([plan.step, plan.why, session.payment, session.backup, session.remote.feePaid, session.draft?.invoice, session.fees?.[0], session.credit, session.sent?.txid, seen?.spent, seen?.coin.txid,
+export const keyOf = ({ plan, session, seen, returnBlock, invoiceShown }: Swap): string =>
+  JSON.stringify([plan.step, plan.why, session.payment, invoiceShown, session.backup, session.remote.feePaid, session.draft?.invoice, session.fees?.[0], session.credit, session.sent?.txid, seen?.spent, seen?.coin.txid,
     // Počet potvrzení mění jen kroky, které ho ukazují. Jinde by každý blok smazal rozepsaný doklad.
     COUNTS.has(plan.step) && seen?.lock.confirmations, plan.step === 'release' && !!seen?.lock.confirmations,
     // Před potvrzením se blok vrácení posouvá s každým novým blokem.
@@ -362,6 +383,24 @@ export function showTrouble(page: HTMLElement, swap: Swap): void {
   line.hidden = !trouble;
   line.textContent = trouble && nbsp(`${sentence(trouble)} Zkouším to dál.`);
   page.querySelector<HTMLElement>('.emergency')!.hidden = !swap.blind || swap.inEmergency;
+}
+/** Kroky, ve kterých už Lightning strana mohla zaplatit a BTC ještě nemá. */
+const DEADLINE = new Set<Step>(['pay', 'resolve', 'claim', 'claiming']);
+/** Zhruba kolik času je v tolika blocích. */
+function roughly(blocks: number): string {
+  const [count, few, many] = blocks >= 2 * CLAIM_MARGIN ? [Math.floor(blocks / 144), 'dny', 'dní'] as const : [Math.floor(blocks / 6), 'hodiny', 'hodin'] as const;
+  return count < 2 ? 'méně než dvě hodiny' : `asi ${count}\u00a0${count < 5 ? few : many}`;
+}
+/** Do kdy musí být vybráno. Zbývající čas se mění s každým blokem, proto se vypisuje na místě a nic nepřekresluje. */
+export function showDeadline(page: HTMLElement, { plan, left, returnBlock }: Swap): void {
+  const line = page.querySelector<HTMLElement>('.deadline');
+  if (!line) return;
+  line.hidden = left === null || returnBlock === null || !DEADLINE.has(plan.step);
+  if (line.hidden) return;
+  line.classList.toggle('error', left! < 2 * CLAIM_MARGIN);
+  line.textContent = nbsp(left
+    ? `Výběr BTC se musí potvrdit před blokem ${block(returnBlock!)}, to je za ${roughly(left)}. Potom si je může vzít zpátky protistrana, i když je faktura zaplacená.`
+    : 'Doba zámku uplynula a protistrana si BTC může kdykoli vzít zpátky. Jestli je faktura zaplacená, vyber je hned.');
 }
 /** Nouzová cesta k řetězci, aby výběr ani vrácení nikdy nezávisely jen na nás. */
 const emergency = (swap: Swap) => h('div', { class: 'emergency', hidden: true },
@@ -405,8 +444,10 @@ export function progress(swap: Swap): { title: string; node: HTMLElement } {
     h('h1', {}, title),
     h('p', { class: 'trouble', role: 'status', hidden: true }),
     emergency(swap),
+    session.role === 'lightning' && h('p', { class: 'deadline', 'data-name': 'deadline', hidden: true }),
     h('div', { class: 'card' }, ...body),
     h('div', { class: 'notice' }),
+    session.backup && !isOver(swap) && backupAgain(swap),
     h('aside', {}, board(plan.deal, session.role), h('p', { class: 'note' }, ...feeLine(plan.deal, session.role)))) };
 }
 export const message = (title: string, text: string): HTMLElement => h('div', {}, h('h1', {}, title), h('p', {}, text), h('p', {}, h('a', { href: '#' }, 'Zpátky na začátek')));

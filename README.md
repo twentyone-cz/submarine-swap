@@ -8,13 +8,13 @@ Atomická výměna **Lightning ↔ on-chain** přímo mezi dvěma lidmi. Běží
   po 2196 blocích ten, kdo do něj BTC poslal.
 - **Prohlížeč si všechno ověřuje sám:** adresu zámku, fakturu i důkaz z bloku. Zprávy mezi stranami jsou šifrované a server je
   nepřečte.
-- **Funguje i bez nás.** Se zálohou jde výměnu dokončit nebo vzít BTC zpět přes veřejné průzkumníky.
+- **Funguje i bez nás.** Se zálohou jde výměnu dokončit nebo vzít BTC zpět přes veřejné průzkumníky, i kdyby zmizel celý web:
+  [docs/OBNOVA.md](docs/OBNOVA.md).
 - **Poplatek** je 0,21 % celkem. Platí ho jedna strana, nebo oba napůl.
 
 Jak to celé funguje, komu a v čem se musí věřit a co ještě chybí, popisuje [docs/NAVRH.md](docs/NAVRH.md).
 
-> **Služba je nová a kód zatím nikdo nezávislý nekontroloval.** Začni malou částkou a vždycky si ulož zálohu, kterou ti stránka
-> nabídne.
+> **Služba je nová.** Začni malou částkou a vždycky si ulož zálohu, kterou ti stránka nabídne.
 
 ## Ověř si, co ti web posílá
 

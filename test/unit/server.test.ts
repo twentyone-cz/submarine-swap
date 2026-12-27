@@ -324,6 +324,42 @@ test('upozornění na potvrzený zámek přijde jednou, a jen když v něm je do
   expect(store.awaited()).toEqual([]);
 });
 
+test('připomínka vybrat BTC: po dni, týdnu a třinácti dnech, dokud Lightning strana neskončí', async () => {
+  const start = async () => {
+    const swap = await agreed();
+    await call(`/${swap.id}/notify`, { address: at('bob') }, swap.lightning);
+    locked = { tip: LOCK.block.height, txs: [{ raw: LOCK.tx(1_000_000n), block: LOCK.block }] };
+    await locks.checkAll();
+    expect(called.splice(0)).toEqual(['bob']); // zamčeno
+    return swap;
+  };
+  const after = async (seconds: number) => {
+    clock += seconds;
+    await locks.checkAll();
+    await locks.checkAll();
+    return called.splice(0);
+  };
+  const DAY = 86_400;
+  const { id, lightning } = await start();
+  expect(await after(DAY - 1)).toEqual([]);
+  expect(await after(1)).toEqual(['bob']);
+  expect(await after(12 * DAY)).toEqual(['bob']); // týdenní server zmeškal, dvě najednou neposílá
+  expect(await after(5 * DAY)).toEqual([]);
+  await call(`/${id}/messages/returns`, { box: BOX }, lightning);
+
+  const second = await start();
+  expect((await call(`/${second.id}/notify`, { address: null }, 'A'.repeat(32))).status).toBe(403);
+  await call(`/${second.id}/notify`, { address: null }, second.onchain); // konec jedné strany té druhé nic nebere
+  expect(store.watchers(second.id, 'lightning')).toEqual([at('bob')]);
+  expect((await call(`/${second.id}/notify`, { address: null }, second.lightning)).status).toBe(200);
+  expect(store.watchers(second.id, 'lightning')).toEqual([]);
+  expect(await after(2 * DAY)).toEqual([]);
+
+  const third = await start();
+  await call(`/${third.id}/messages/returns`, { box: BOX }, third.lightning); // vráceno po dohodě
+  expect(await after(2 * DAY)).toEqual([]);
+});
+
 test('upozornění: zrušení druhé straně, mrtvé adresy se zapomenou, cizí se nevezmou', async () => {
   const { id, onchain, lightning } = await paid();
   for (const address of ['http://fcm.googleapis.com/x', 'https://127.0.0.1/x', 'https://fcm.googleapis.com.utok.cz/x', 'https://fcm.googleapis.com:8443/x', 'https://a@fcm.googleapis.com/x', 'https://web.push.apple.com.cz/x', 7])

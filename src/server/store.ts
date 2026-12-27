@@ -39,6 +39,7 @@ export class Store {
       CREATE TABLE IF NOT EXISTS credits (code TEXT PRIMARY KEY, sats INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0) STRICT;
       CREATE TABLE IF NOT EXISTS watchers (swap TEXT NOT NULL REFERENCES swaps ON DELETE CASCADE, role TEXT NOT NULL, address TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (swap, role, address)) STRICT;
       CREATE TABLE IF NOT EXISTS locks (swap TEXT PRIMARY KEY REFERENCES swaps ON DELETE CASCADE, script TEXT NOT NULL) STRICT;
+      CREATE TABLE IF NOT EXISTS reminders (swap TEXT PRIMARY KEY REFERENCES swaps ON DELETE CASCADE, locked_at INTEGER NOT NULL, sent INTEGER NOT NULL DEFAULT 0) STRICT;
       DROP TABLE IF EXISTS awaited;
       CREATE TABLE IF NOT EXISTS settings (name TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;`);
   }
@@ -107,6 +108,7 @@ export class Store {
       if (kind === 'terms') this.#db.prepare('INSERT INTO locks (swap, script) VALUES (?, ?) ON CONFLICT DO UPDATE SET script = excluded.script').run(id, script);
       else if (!this.#db.prepare('SELECT 1 FROM locks WHERE swap = ? AND script = ?').get(id, script)) throw new Refused(409, 'faktura se mezitím změnila, kontroluje se nová');
     }
+    if (kind === 'returns') this.#db.prepare('DELETE FROM reminders WHERE swap = ?').run(id);
     this.#write(id, kind, box);
   }
 
@@ -147,7 +149,9 @@ export class Store {
   /** Zámek má dost potvrzení, jeho skript už není k čemu. Vrátí false, když to mezitím zapsal někdo jiný. */
   settled(id: string): boolean {
     this.locked(id);
-    return this.#db.prepare('DELETE FROM locks WHERE swap = ?').run(id).changes > 0;
+    if (!this.#db.prepare('DELETE FROM locks WHERE swap = ?').run(id).changes) return false;
+    this.#db.prepare('INSERT OR IGNORE INTO reminders (swap, locked_at) VALUES (?, ?)').run(id, this.now());
+    return true;
   }
   /** Zruší výměnu, dokud není zamčeno. Zaplacený poplatek se Lightning straně vrátí jako kredit. */
   cancel(id: string, token: string): { credit?: string } {
@@ -178,6 +182,25 @@ export class Store {
     const role = this.role(this.row(id), token);
     this.#db.prepare('INSERT INTO watchers (swap, role, address, at) VALUES (?, ?, ?, ?) ON CONFLICT DO UPDATE SET at = excluded.at').run(id, role, address, this.now());
     this.#db.prepare('DELETE FROM watchers WHERE swap = ? AND role = ? AND address NOT IN (SELECT address FROM watchers WHERE swap = ? AND role = ? ORDER BY at DESC, rowid DESC LIMIT 3)').run(id, role, id, role);
+  }
+  /** Strana skončila a volat už ji není proč. */
+  quiet(id: string, token: string): void {
+    const role = this.role(this.row(id), token);
+    this.#db.prepare('DELETE FROM watchers WHERE swap = ? AND role = ?').run(id, role);
+    if (role === 'lightning') this.#db.prepare('DELETE FROM reminders WHERE swap = ?').run(id);
+  }
+  /**
+   * Výměny, kde je zamčeno a Lightning strana nedala vědět, že skončila. `after`: po kolika sekundách od zámku připomínat.
+   * Každá připomínka se vydá jednou, a když jich server zmešká víc, jen ta poslední.
+   */
+  overdue(after: readonly number[]): string[] {
+    const rows = this.#db.prepare('SELECT swap, locked_at, sent FROM reminders').all() as { swap: string; locked_at: number; sent: number }[];
+    return rows.flatMap(({ swap, locked_at, sent }) => {
+      const due = after.filter((seconds) => this.now() >= locked_at + seconds).length;
+      if (due <= sent) return [];
+      this.#db.prepare('UPDATE reminders SET sent = ? WHERE swap = ?').run(due, swap);
+      return [swap];
+    });
   }
   watchers = (id: string, role: Role): string[] => (this.#db.prepare('SELECT address FROM watchers WHERE swap = ? AND role = ?').all(id, role) as { address: string }[]).map(({ address }) => address);
   unwatch = (address: string) => this.#db.prepare('DELETE FROM watchers WHERE address = ?').run(address);

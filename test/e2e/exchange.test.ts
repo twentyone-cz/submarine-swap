@@ -1,7 +1,7 @@
 // Výměna tak, jak ji zažijí lidé: každý má svůj prohlížeč a svou peněženku, spojuje je jen odkaz.
 import { expect, test } from 'vitest';
 import { LOCK_BLOCKS } from '../../src/core/limits.ts';
-import { noProblems, accept, awake, create, goAway, lock, numberOf, offer, payFee, person, press, service, shot, step, url, value, world, useWorld } from './people.ts';
+import { noProblems, accept, awake, backUp, create, goAway, lock, numberOf, offer, payFee, person, press, service, shot, step, url, value, world, useWorld } from './people.ts';
 
 useWorld('mempool');
 
@@ -84,7 +84,7 @@ test('zakládá Anna s on-chain, poplatek napůl: celá výměna až do konce', 
   for (const page of [anna, bob]) expect(await lockLink(page)).toBe(`https://mempool.space/tx/${lockTx}`);
   await shot(anna, '05-ceka-na-platbu');
 
-  await Promise.all([bob.waitForEvent('download'), press(bob, 'Uložit zálohu')]);
+  await backUp(bob);
   await press(bob, 'Ukázat fakturu');
   await shot(bob, '06-platba-mobil');
   const paid = await world.bob.pay(await value(bob, 'invoice'));
@@ -137,11 +137,16 @@ test('zakládá Bob s Lightning, poplatek platí protistrana; platba neprojde a 
   await world.chain.mine(1);
   await step(bob, 'pay');
   await world.anna.cli('cancelinvoice', hash);
-  await Promise.all([bob.waitForEvent('download'), press(bob, 'Uložit zálohu')]);
+  await backUp(bob);
   await press(bob, 'Ukázat fakturu');
   expect((await world.bob.pay(await value(bob, 'invoice'))).status).toBe('FAILED');
   await bob.getByText('Platba neprošla, zrušit výměnu').click();
   await bob.locator('input[type=checkbox]').check();
+  await bob.getByText('výsledek není jasný').click();
+  await press(bob, 'Vrátit BTC protistraně');
+  await bob.getByText('Dokud není jisté, že platba neprošla').waitFor(); // nejistota vrácení nepodepíše
+  await shot(bob, '20-platba-neprosla-mobil');
+  await bob.getByText('Platba selhala').click();
   await press(bob, 'Vrátit BTC protistraně');
   await step(anna, 'returning');
   await world.chain.mine(1);

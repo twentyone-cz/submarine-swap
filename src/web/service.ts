@@ -30,6 +30,8 @@ export const prove = (id: string, token: string, proof: string) => call(`/swaps/
 export const locked = (id: string, token: string) => call<{ done: boolean }>(`/swaps/${id}/locked`, {}, token);
 export const pushKey = async () => (await call<{ key: string | null }>('/push')).key;
 export const notify = (id: string, token: string, address: string) => call(`/swaps/${id}/notify`, { address }, token);
+/** Výměna pro tuhle stranu skončila, už ji nevolat. */
+export const quiet = (id: string, token: string) => call(`/swaps/${id}/notify`, { address: null }, token);
 export const cancel = (id: string, token: string) => call<{ credit?: string }>(`/swaps/${id}/cancel`, {}, token);
 
 /** Řetězec přes náš server. Odpovědi ověřuje ProvenChain. */
